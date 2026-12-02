@@ -78,6 +78,8 @@ def create_test():
 @sandbox.post("/admin/venmo-sandbox/capture")
 def capture_test():
     data=request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(error="Invalid sandbox request."),400
     order_id=data.get("orderId","")
     if not isinstance(order_id,str) or not re.fullmatch(r"[A-Za-z0-9-]{1,64}",order_id) or order_id != session.get("venmo_test_order"):
         return jsonify(error="Unknown sandbox order."),400
@@ -123,7 +125,7 @@ async function init(){
  onCancel(){statusEl.textContent="Test canceled. No merchandise order was created.";},
  onError(){statusEl.textContent="Venmo reported a sandbox error.";}
  });
- button.hidden=false;statusEl.textContent="Ready for sandbox test.";
+ button.removeAttribute("hidden");statusEl.textContent="Ready for sandbox test. Use only sandbox buyer credentials."
  let busy=false;
  button.addEventListener("click",async()=>{if(busy)return;busy=true;try{await payment.start({presentationMode:"auto"},post("create").then(d=>({orderId:d.id})));}catch(e){statusEl.textContent=e.message||"Sandbox test failed";}finally{busy=false;}});
  }catch(e){statusEl.textContent="SDK could not initialize. Check sandbox configuration.";}
