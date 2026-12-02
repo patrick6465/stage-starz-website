@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Venmo Test Orders | Stage Starz</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c0717;color:#fff;font:16px system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:20px}a{color:#72dbe1}article{background:#17102a;border:1px solid #38294a;border-radius:16px;padding:18px;margin:18px 0;overflow-wrap:anywhere}h1{margin-bottom:8px}h2{font-size:1.2rem;margin:0}.muted{color:#bcb0c9}header,.line{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}.line{padding:7px 0;border-bottom:1px solid #38294a}.badge{background:#35244c;padding:5px 10px;border-radius:999px;font-size:.85rem}.paid{color:#a8f0c3}.warn{padding:14px;background:#382a11;color:#ffe2a2;border-radius:10px}.item{padding:10px 0;border-bottom:1px solid #38294a}summary{cursor:pointer;margin:14px 0}code{font-size:.9rem}
+</style></head><body><main>
+<nav><a href="/admin/store">Return to Store Manager</a> &nbsp; | &nbsp; <a href="/admin/venmo-store-preview">Start another test</a></nav>
+<h1>Venmo Test Orders</h1>
+<p class="warn">SANDBOX ONLY — these records are not real orders, revenue, or fulfillment requests. No money was transferred.</p>
+{% for o in orders %}
+<article><header><h2>Test {{ o.checkout_id[:8]|upper }}</h2><span class="badge {% if o.status == 'Paid' %}paid{% endif %}">{{ 'Paid — Sandbox' if o.status == 'Paid' else 'Not verified' }}</span></header>
+<div class="line"><span>Test total</span><strong>${{ o.amount }}</strong></div>
+<div class="line"><span>Payment method</span><strong>Venmo Sandbox</strong></div>
+<div class="line"><span>Fulfillment</span><strong>{{ o.quote.customer.fulfillment_method }}</strong></div>
+<div class="line"><span>Capture reference</span><code>{{ o.capture_id or 'Not captured' }}</code></div>
+<div class="line"><span>PayPal order ID</span><code>{{ o.paypal_order_id }}</code></div>
+<div class="line"><span>Created</span><span>{{ o.created_at }}</span></div>
+<details><summary>View test order details</summary>
+<p><strong>{{ o.quote.customer.name }}</strong><br>{{ o.quote.customer.email }}{% if o.quote.customer.notes %}<br>{{ o.quote.customer.notes }}{% endif %}</p>
+{% for i in o.quote['items'] %}<div class="item"><strong>{{ i.name }}</strong><br><span class="muted">Size: {{ i.size }} · Color: {{ i.color or 'N/A' }} · Qty: {{ i.quantity }} · Name: {{ i.requestedName or 'None' }}</span><br>Item: ${{ i.price }} · Name fee: ${{ i.nameFee }} · Fulfillment: ${{ i.fulfillmentFee }}</div>{% endfor %}
+{% for key,label in [('subtotal','Merchandise'),('name_fees','Personalization'),('fulfillment_fees','Fulfillment'),('shipping_fee','Shipping'),('tax','Sales tax'),('total','Total')] %}<div class="line"><span>{{ label }}</span><strong>${{ o.quote.totals[key] }}</strong></div>{% endfor %}
+</details></article>
+{% else %}<p>No sandbox orders found. Complete a test payment first.</p>{% endfor %}
+</main></body></html>

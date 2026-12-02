@@ -126,3 +126,22 @@ def capture():
         return jsonify(error="Sandbox verification failed. Do not make a second payment; review existing transaction."),502
     finally:
         connection.close()
+
+
+@checkout.get("/admin/venmo-store-preview/orders")
+def test_orders():
+    connection = get_db()
+    try:
+        test_table(connection)
+        rows = connection.execute(
+            """SELECT checkout_id,paypal_order_id,capture_id,amount,quote_json,status,created_at
+            FROM store_venmo_sandbox_payments ORDER BY created_at DESC,checkout_id DESC LIMIT 100"""
+        ).fetchall()
+        orders = []
+        for row in rows:
+            record = dict(row)
+            record["quote"] = json.loads(record.pop("quote_json"))
+            orders.append(record)
+        return render_template("venmo_test_orders.html", orders=orders)
+    finally:
+        connection.close()
