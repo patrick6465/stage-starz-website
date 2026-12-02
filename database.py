@@ -124,6 +124,12 @@ def init_db() -> None:
                 "ALTER TABLE products ADD COLUMN show_color INTEGER NOT NULL DEFAULT 1"
             )
 
+    # Preserve production shop assignments and support fresh databases.
+    if connection.backend == "postgresql":
+        cursor.execute("ALTER TABLE products ADD COLUMN IF NOT EXISTS shop_type TEXT NOT NULL DEFAULT 'spirit'")
+    elif "shop_type" not in columns:
+        cursor.execute("ALTER TABLE products ADD COLUMN shop_type TEXT NOT NULL DEFAULT 'spirit'")
+
     id_column = "SERIAL PRIMARY KEY" if connection.backend == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
 
     cursor.execute(
@@ -2335,7 +2341,8 @@ def init_db() -> None:
         "name_fee": "10.00",
         "sales_tax_rate": "0.06",
         "customer_shipping_fee": "0.00",
-        "allow_customer_shipping": "1",
+        "allow_customer_shipping": "0",
+        "spirit_wear_open": "0",
     }
     for key, value in defaults.items():
         cursor.execute(
