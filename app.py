@@ -59,6 +59,8 @@ logger = logging.getLogger("stage_starz")
 app = Flask(__name__)
 from venmo_sandbox import sandbox as venmo_sandbox_blueprint
 app.register_blueprint(venmo_sandbox_blueprint)
+from store_venmo_preview import checkout as store_venmo_preview_blueprint
+app.register_blueprint(store_venmo_preview_blueprint)
 app.secret_key = SECRET_KEY
 app.config.update(
     MAX_CONTENT_LENGTH=MAX_IMAGE_BYTES,
@@ -3010,7 +3012,17 @@ def create_order():
     if not items:
         return jsonify({"error": "The cart is empty."}), 400
 
+    fulfillment = str(customer.get("fulfillment_method", "Studio Pickup")).strip()
+    if fulfillment not in {"Studio Pickup", "Customer Shipping"}:
+        return jsonify({"error": "Invalid fulfillment method."}), 400
     connection = get_db()
+    if fulfillment == "Customer Shipping":
+        shipping_setting = connection.execute(
+            "SELECT value FROM settings WHERE key=?", ("allow_customer_shipping",)
+        ).fetchone()
+        if not shipping_setting or shipping_setting["value"] != "1":
+            connection.close()
+            return jsonify({"error": "Orders are currently available for studio pickup only."}), 400
     next_id = connection.execute("SELECT COALESCE(MAX(id),0)+1 AS next_id FROM orders").fetchone()["next_id"]
     order_number = f"SS-{date.today().strftime('%Y%m%d')}-{int(next_id):04d}"
     insert_sql = """
@@ -3027,7 +3039,7 @@ def create_order():
         insert_sql,
         (
             order_number, name, email, str(customer.get("phone","")).strip(),
-            payment, str(customer.get("fulfillment_method","Studio Pickup")).strip(),
+            payment, fulfillment,
             str(customer.get("notes","")).strip(),
             float(totals.get("subtotal") or 0), float(totals.get("name_fees") or 0),
             float(totals.get("fulfillment_fees") or 0), float(totals.get("shipping_fee") or 0),

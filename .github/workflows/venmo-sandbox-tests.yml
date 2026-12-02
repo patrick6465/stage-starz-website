@@ -1,0 +1,31 @@
+name: Venmo sandbox checks
+on:
+  push:
+    branches: [venmo-store-checkout]
+  pull_request:
+    branches: [railway-deployment]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m py_compile app.py store_checkout_pricing.py store_venmo_preview.py venmo_sandbox.py
+      - run: python -m unittest -v test_store_checkout_pricing
+      - run: pip install Jinja2
+      - run: |
+          python - <<'PY'
+          from jinja2 import Environment, FileSystemLoader
+          env = Environment(loader=FileSystemLoader('templates'))
+          template = env.get_template('store.html')
+          for preview in (False, True):
+              html = template.render(venmo_preview=preview, venmo_client_id='TEST', venmo_csrf='TEST')
+              assert ('previewVenmo' in html) == preview
+              assert ('www.sandbox.paypal.com/web-sdk' in html) == preview
+              assert ('onclick="submitOrder()"' in html) != preview
+          print('Both storefront variants rendered.')
+          PY

@@ -62,7 +62,7 @@
     <button class="cart-btn" onclick="toggleCart()">Cart (<span id="cartCount">0</span>)</button>
   </div>
 </header>
-<section class="hero"><h2>Official Stage Starz Spirit Wear</h2><p>Shop apparel, bags, gifts, and accessories. Product fulfillment fees and optional name charges are calculated automatically.</p></section>
+{% if venmo_preview %}<p style="background:#fff4c6;padding:16px;text-align:center;font-weight:bold">PRIVATE SANDBOX — test merchandise only; no real orders or payments. Studio Pickup only.</p>{% endif %}<section class="hero"><h2>Official Stage Starz Spirit Wear</h2><p>Shop apparel, bags, gifts, and accessories. Product fulfillment fees and optional name charges are calculated automatically.</p></section>
 <main>
   <div class="toolbar">
     <input id="search" placeholder="Search products">
@@ -98,10 +98,10 @@
 <div class="checkout-grid">
 <div><label>Name</label><input id="customerName"></div><div><label>Email</label><input id="customerEmail" type="email"></div>
 <div><label>Phone</label><input id="customerPhone"></div><div><label>Payment method</label><select id="paymentMethod"><option>Venmo</option><option>Cash</option></select></div>
-<div><label>Fulfillment</label><select id="fulfillmentMethod"><option>Studio Pickup</option><option>Customer Shipping</option></select></div>
+<div><label>Fulfillment</label><select id="fulfillmentMethod"><option>Studio Pickup</option></select></div>
 <div class="full"><label>Order notes</label><textarea id="orderNotes" rows="3"></textarea></div>
-</div><div class="checkout-actions"><button class="cancel-checkout" onclick="closeCheckout()">Cancel</button><button class="place-order" onclick="submitOrder()">Place Order</button></div>
-</section></div>
+</div><div class="checkout-actions"><button class="cancel-checkout" onclick="closeCheckout()">Cancel</button>{% if venmo_preview %}<venmo-button id="previewVenmo" type="pay" hidden></venmo-button>{% else %}<button class="place-order" onclick="submitOrder()">Place Order</button>{% endif %}</div>
+{% if venmo_preview %}<p id="previewStatus" role="status">Checking Venmo sandbox availability…</p>{% endif %}</section></div>
 
 <script>
 let products=[], settings={}, cart=[];
@@ -110,6 +110,12 @@ const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).
 async function load(){
   products=await fetch('/api/products').then(r=>r.json());
   settings=await fetch('/api/settings').then(r=>r.json());
+  const fulfillmentSelect=document.getElementById('fulfillmentMethod');
+  fulfillmentSelect.innerHTML='<option>Studio Pickup</option>';
+  {% if not venmo_preview %}
+  if(String(settings.allow_customer_shipping)==='1') fulfillmentSelect.add(new Option('Customer Shipping','Customer Shipping'));
+  {% endif %}
+  fulfillmentSelect.value='Studio Pickup';
   document.getElementById('storeName').textContent=settings.store_name||'Stardust Ship-it-Shop';
   const cats=[...new Set(products.map(p=>p.category))];
   document.getElementById('category').innerHTML='<option value="">All categories</option>'+cats.map(c=>`<option>${c}</option>`).join('');
@@ -203,11 +209,61 @@ function toggleCart(force){
 function cartTotals(){const subtotal=cart.reduce((s,x)=>s+x.price,0);const nameFees=cart.reduce((s,x)=>s+x.nameFee,0);const fulfillment=cart.reduce((s,x)=>s+x.fulfillmentFee,0);const tax=subtotal*Number(settings.sales_tax_rate||0);return{subtotal,nameFees,fulfillment,tax,shippingFee:0,total:subtotal+nameFees+fulfillment+tax}}
 function openCheckout(){if(!cart.length){alert('Your cart is empty.');return}document.getElementById('checkoutModal').classList.add('open')}
 function closeCheckout(){document.getElementById('checkoutModal').classList.remove('open')}
-async function submitOrder(){const name=document.getElementById('customerName').value.trim();const email=document.getElementById('customerEmail').value.trim();if(!name||!email){alert('Please enter your name and email.');return}const t=cartTotals();const response=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer:{name,email,phone:document.getElementById('customerPhone').value.trim(),payment_method:document.getElementById('paymentMethod').value,fulfillment_method:document.getElementById('fulfillmentMethod').value,notes:document.getElementById('orderNotes').value.trim()},items:cart,totals:{subtotal:t.subtotal,name_fees:t.nameFees,fulfillment_fees:t.fulfillment,shipping_fee:t.shippingFee,tax:t.tax,total:t.total}})});const result=await response.json();if(!response.ok){alert(result.error||'Order failed.');return}const instructions=document.getElementById('paymentMethod').value==='Venmo'?`Send ${money(t.total)} to ${settings.venmo_username}. Include ${result.order_number} in the note.`:`Pay ${money(t.total)} in cash at Stage Starz. Reference ${result.order_number}.`;alert(`Order ${result.order_number} submitted.\n\n${instructions}`);cart=[];renderCart();closeCheckout();toggleCart(false)}
+async function submitOrder(){ {% if venmo_preview %} return; {% endif %} const name=document.getElementById('customerName').value.trim();const email=document.getElementById('customerEmail').value.trim();if(!name||!email){alert('Please enter your name and email.');return}const t=cartTotals();const response=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer:{name,email,phone:document.getElementById('customerPhone').value.trim(),payment_method:document.getElementById('paymentMethod').value,fulfillment_method:document.getElementById('fulfillmentMethod').value,notes:document.getElementById('orderNotes').value.trim()},items:cart,totals:{subtotal:t.subtotal,name_fees:t.nameFees,fulfillment_fees:t.fulfillment,shipping_fee:t.shippingFee,tax:t.tax,total:t.total}})});const result=await response.json();if(!response.ok){alert(result.error||'Order failed.');return}const instructions=document.getElementById('paymentMethod').value==='Venmo'?`Send ${money(t.total)} to ${settings.venmo_username}. Include ${result.order_number} in the note.`:`Pay ${money(t.total)} in cash at Stage Starz. Reference ${result.order_number}.`;alert(`Order ${result.order_number} submitted.\n\n${instructions}`);cart=[];renderCart();closeCheckout();toggleCart(false)}
 
 document.getElementById('search').addEventListener('input',render);
 document.getElementById('category').addEventListener('change',render);
 load();
 </script>
+{% if venmo_preview %}
+<script>
+const previewStatus=document.getElementById("previewStatus");
+const previewButton=document.getElementById("previewVenmo");
+const previewCsrf={{ venmo_csrf|tojson }};
+const previewClient={{ venmo_client_id|tojson }};
+let previewBusy=false, previewOrderId=null;
+document.getElementById("paymentMethod").innerHTML="<option>Venmo Sandbox</option>";
+document.getElementById("fulfillmentMethod").innerHTML="<option>Studio Pickup</option>";
+async function previewPost(path,body){
+ const response=await fetch("/admin/venmo-store-preview/"+path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Store-CSRF":previewCsrf},body:JSON.stringify(body)});
+ const result=await response.json();
+ if(!response.ok)throw Error(result.error||"Sandbox request failed.");
+ return result;
+}
+function previewPayload(){
+ return {displayed_total:cartTotals().total.toFixed(2),customer:{name:document.getElementById("customerName").value.trim(),email:document.getElementById("customerEmail").value.trim(),phone:document.getElementById("customerPhone").value.trim(),fulfillment_method:"Studio Pickup",notes:document.getElementById("orderNotes").value.trim()},items:cart.map(x=>({id:x.id,size:x.size,color:x.color,requestedName:x.requestedName,quantity:x.quantity||1}))};
+}
+async function initPreview(){
+ try{
+ const sdk=await window.paypal.createInstance({clientId:previewClient,components:["venmo-payments"],pageType:"checkout"});
+ const methods=await sdk.findEligibleMethods({currencyCode:"USD"});
+ if(!methods.isEligible("venmo")){previewStatus.textContent="Venmo not eligible in this sandbox browser.";return;}
+ const payment=sdk.createVenmoOneTimePaymentSession({
+ async onApprove(data){
+  previewOrderId=data.orderId;
+  previewStatus.textContent="Verifying test payment…";
+  try{const result=await previewPost("capture",{orderId:data.orderId});
+   previewStatus.textContent="Sandbox paid: $"+result.amount+" — reference "+result.capture_id+". No real order created.";
+   cart=[];renderCart();previewButton.setAttribute("hidden","");
+  }catch(e){previewStatus.textContent=e.message+" Reference: "+data.orderId; }
+ },
+ onCancel(){previewBusy=false;previewStatus.textContent="Test canceled. No real order created.";},
+ onError(){previewStatus.textContent="Sandbox reported an error. Reload only after checking any pending transaction.";}
+ });
+ previewButton.removeAttribute("hidden");
+ previewStatus.textContent="Ready. Use sandbox buyer details only.";
+ previewButton.addEventListener("click",()=>{
+  if(previewBusy||previewOrderId)return;
+  const payload=previewPayload();
+  if(!payload.customer.name||!payload.customer.email||!payload.items.length){previewStatus.textContent="Enter name, email and add merchandise.";return;}
+  previewBusy=true;previewStatus.textContent="Opening sandbox checkout…";
+  payment.start({presentationMode:"auto"},previewPost("create",payload).then(r=>({orderId:r.id})))
+    .catch(e=>{previewBusy=false;previewStatus.textContent=e.message||"Sandbox start failed.";});
+ });
+ }catch(e){previewStatus.textContent="Unable to initialize Venmo sandbox.";}
+}
+</script>
+<script async src="https://www.sandbox.paypal.com/web-sdk/v6/core" onload="initPreview()" onerror="document.getElementById('previewStatus').textContent='Unable to load sandbox SDK.'"></script>
+{% endif %}
 </body>
 </html>

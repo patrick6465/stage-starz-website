@@ -72,7 +72,7 @@ body .size-picker .size-picker-title,body .size-picker .size-help,body .size-pic
         <div><label>Name charge</label><input name="name_fee" type="number" step="0.01" value="{{ settings.name_fee }}"></div>
         <div><label>Sales tax rate</label><input name="sales_tax_rate" type="number" step="0.001" value="{{ settings.sales_tax_rate }}"></div>
         <div><label>Customer shipping fee</label><input name="customer_shipping_fee" type="number" step="0.01" value="{{ settings.customer_shipping_fee }}"></div>
-        <div class="check"><input name="allow_customer_shipping" type="checkbox" {% if settings.allow_customer_shipping == '1' %}checked{% endif %}><label>Allow shipping to customer</label></div>
+        <div><div class="check"><input id="allow_customer_shipping" name="allow_customer_shipping" type="checkbox" {% if settings.allow_customer_shipping == '1' %}checked{% endif %}><label for="allow_customer_shipping">Allow direct shipping to customer</label></div><small>Unchecked: Studio Pickup only. Checked: customers may choose direct shipping or Studio Pickup. Studio Pickup is always the default. Automated Venmo preview currently supports Studio Pickup only.</small></div>
       </div>
       <div class="actions"><button class="primary">Save Settings</button></div>
     </form>
