@@ -207,9 +207,9 @@ function toggleCart(force){
 }
 
 function cartTotals(){const subtotal=cart.reduce((s,x)=>s+x.price,0);const nameFees=cart.reduce((s,x)=>s+x.nameFee,0);const fulfillment=cart.reduce((s,x)=>s+x.fulfillmentFee,0);const tax=Math.round((subtotal*Number(settings.sales_tax_rate||0)+Number.EPSILON)*100)/100;return{subtotal,nameFees,fulfillment,tax,shippingFee:0,total:subtotal+nameFees+fulfillment+tax}}
-function openCheckout(){if(!cart.length){alert('Your cart is empty.');return}document.getElementById('checkoutModal').classList.add('open')}
-function closeCheckout(){ {% if live_venmo %} if(liveCheckoutBusy)return; {% endif %} document.getElementById('checkoutModal').classList.remove('open')}
-async function submitOrder(){ {% if venmo_preview %} return; {% endif %} {% if live_venmo %} if(document.getElementById('paymentMethod').value==='Venmo Online'||liveCheckoutBusy)return; {% endif %} const name=document.getElementById('customerName').value.trim();const email=document.getElementById('customerEmail').value.trim();if(!name||!email){alert('Please enter your name and email.');return}const t=cartTotals();const response=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer:{name,email,phone:document.getElementById('customerPhone').value.trim(),payment_method:document.getElementById('paymentMethod').value,fulfillment_method:document.getElementById('fulfillmentMethod').value,notes:document.getElementById('orderNotes').value.trim()},items:cart,totals:{subtotal:t.subtotal,name_fees:t.nameFees,fulfillment_fees:t.fulfillment,shipping_fee:t.shippingFee,tax:t.tax,total:t.total}})});const result=await response.json();if(!response.ok){alert(result.error||'Order failed.');return}const instructions=document.getElementById('paymentMethod').value==='Venmo'?`Send ${money(t.total)} to ${settings.venmo_username}. Include ${result.order_number} in the note.`:`Pay ${money(t.total)} in cash at Stage Starz. Reference ${result.order_number}.`;alert(`Order ${result.order_number} submitted.\n\n${instructions}`);cart=[];renderCart();closeCheckout();toggleCart(false)}
+function openCheckout(){if(!cart.length){alert('Your cart is empty.');return}document.getElementById('checkoutModal').classList.add('open');{% if live_venmo %}updateLive();{% endif %}}
+function closeCheckout(){ {% if live_venmo %} if(liveCheckoutBusy){alert("Please finish or cancel the Venmo window first. If payment is uncertain, contact the studio.");return;} {% endif %} document.getElementById('checkoutModal').classList.remove('open')}
+async function submitOrder(){ {% if venmo_preview %} return; {% endif %} {% if live_venmo %} if(document.getElementById('paymentMethod').value==='Venmo Online'||liveCheckoutBusy)return; {% endif %} const name=document.getElementById('customerName').value.trim();const email=document.getElementById('customerEmail').value.trim();if(!name||!email){alert('Please enter your name and email.');return}const t=cartTotals();const response=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer:{name,email,phone:document.getElementById('customerPhone').value.trim(),payment_method:document.getElementById('paymentMethod').value,fulfillment_method:document.getElementById('fulfillmentMethod').value,notes:document.getElementById('orderNotes').value.trim()},items:cart,totals:{subtotal:t.subtotal,name_fees:t.nameFees,fulfillment_fees:t.fulfillment,shipping_fee:t.shippingFee,tax:t.tax,total:t.total}})});const result=await response.json();if(!response.ok){alert(result.error||'Order failed.');return}const instructions=document.getElementById('paymentMethod').value==='Venmo'?`Send ${money(t.total)} to ${settings.venmo_username}. Include ${result.order_number} in the note.`:`Pay ${money(t.total)} at Stage Starz. Reference ${result.order_number}.`;alert(`Order ${result.order_number} submitted.\n\n${instructions}`);cart=[];renderCart();closeCheckout();toggleCart(false)}
 
 document.getElementById('search').addEventListener('input',render);
 document.getElementById('category').addEventListener('change',render);
@@ -274,8 +274,10 @@ const liveButton=document.getElementById("liveVenmo"), liveStatus=document.getEl
  manualButton=document.getElementById("manualOrder");
 function updateLive(){
  const pickup=liveFulfillment.value==="Studio Pickup";
- liveMethod.options[1].disabled=!liveEligible||!pickup;
- if(!pickup&&liveMethod.value==="Venmo Online")liveMethod.value="Cash";
+ const tracked=cart.some(i=>Number((products.find(p=>p.id===i.id)||{}).track_variants)===1);
+ liveMethod.options[1].disabled=!liveEligible||!pickup||tracked||liveCheckoutBusy;
+ if((!pickup||tracked)&&liveMethod.value==="Venmo Online"&&!liveCheckoutBusy)liveMethod.value="Cash";
+ liveMethod.disabled=liveCheckoutBusy;liveFulfillment.disabled=liveCheckoutBusy;
  const selected=liveMethod.value==="Venmo Online";
  manualButton.hidden=selected;
  manualButton.disabled=liveCheckoutBusy;
@@ -309,6 +311,7 @@ async function initLive(){
  if(liveCheckoutBusy||liveApproved||liveMethod.value!=="Venmo Online")return;
  const payload=livePayload();if(!payload.customer.name||!payload.customer.email||!payload.items.length){liveStatus.textContent="Please enter your name, email and add merchandise.";return;}
  liveCheckoutBusy=true;liveStatus.textContent="Opening Venmo…";
+ liveMethod.disabled=true;liveFulfillment.disabled=true;manualButton.disabled=true;
  payment.start({presentationMode:"auto"},livePost("create",payload).then(r=>({orderId:r.id}))).catch(e=>{liveStatus.textContent=e.message||"Unable to open checkout. Contact the studio before retrying.";});
  });
  }catch(e){liveStatus.textContent="Unable to initialize Venmo. Pay at the studio instead.";}
