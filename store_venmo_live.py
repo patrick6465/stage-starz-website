@@ -181,3 +181,49 @@ def verify_webhook(event, headers, access_token):
             return False
     response = api("/v1/notifications/verify-webhook-signature","POST",data,token=access_token)
     return response.get("verification_status") == "SUCCESS"
+
+
+# This endpoint is safe to register before live checkout is available.
+from flask import Blueprint, request, jsonify, current_app
+
+live = Blueprint("store_venmo_live", __name__)
+
+
+@live.post("/api/paypal/live/webhook")
+def webhook():
+    event = request.get_json(silent=True)
+    if not isinstance(event, dict):
+        return jsonify(error="Invalid event."),400
+    if not os.getenv("PAYPAL_LIVE_WEBHOOK_ID") or not all(credentials()):
+        return jsonify(error="Webhook is not configured."),503
+    try:
+        access = token()
+        if not verify_webhook(event,request.headers,access):
+            return jsonify(error="Invalid signature."),403
+        if event.get("event_type") != "PAYMENT.CAPTURE.COMPLETED":
+            return jsonify(received=True)
+        resource = event.get("resource",{})
+        order_id = resource.get("supplementary_data",{}).get("related_ids",{}).get("order_id")
+        if not valid_id(order_id):
+            return jsonify(error="Missing order ID."),400
+        connection = get_db()
+        try:
+            schema(connection)
+            row = connection.execute("SELECT checkout_id FROM store_venmo_live_payments WHERE paypal_order_id=?",(order_id,)).fetchone()
+        finally:
+            connection.close()
+        if not row:
+            return jsonify(received=True)
+        result = api("/v2/checkout/orders/"+order_id,token=access)
+        record = reconcile(order_id,result)
+        # CRM synchronization is secondary; the payment and order are already durable.
+        callback = current_app.extensions.get("store_venmo_paid_callback")
+        if callback and record.get("new"):
+            try:
+                callback(record)
+            except Exception:
+                current_app.logger.exception("Venmo CRM synchronization needs review")
+        return jsonify(received=True)
+    except Exception:
+        current_app.logger.exception("Live Venmo webhook requires retry")
+        return jsonify(error="Unable to verify or record event."),503
