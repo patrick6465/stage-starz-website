@@ -36,6 +36,36 @@ def options(value):
     return [v.strip() for v in (value or "").split(",") if v.strip()]
 
 
+def shop_kind(product):
+    """Recognize existing shop labels without changing stored assignments."""
+    p=dict(product)
+    raw="".join(ch for ch in str(p.get("shop_type") or "").lower() if ch.isalnum())
+    if raw in {"spirit","spiritwear","officialspiritwear","officialstage starzspiritwear".replace(" ","")}:
+        return "spirit"
+    if raw in {"everyday","everydayshop","everydaystage starzshop".replace(" ",""),"everydaystage starz".replace(" ","")}:
+        return "everyday"
+    return "unknown"
+
+
+def shop_available(product, settings):
+    if "spirit_wear_open" not in settings and "shop_type" not in dict(product):
+        return True  # legacy databases without separate shops
+    kind=shop_kind(product)
+    return kind=="everyday" or (kind=="spirit" and str(settings.get("spirit_wear_open","0"))=="1")
+
+
+def verify_shop_items(connection, items):
+    settings={r["key"]:r["value"] for r in connection.execute("SELECT key,value FROM settings").fetchall()}
+    for item in items:
+        product_id=item.get("id") if isinstance(item,dict) else None
+        if type(product_id) is not int or product_id<=0:
+            raise CheckoutError("Invalid product.")
+        p=connection.execute("SELECT * FROM products WHERE id=? AND active=1",(product_id,)).fetchone()
+        if not p or not shop_available(p,settings):
+            raise CheckoutError("A product in your cart is no longer available for ordering. Review your cart.")
+    return settings
+
+
 def quote_cart(connection, payload):
     if not isinstance(payload, dict):
         raise CheckoutError("Invalid cart.")
@@ -76,6 +106,8 @@ def quote_cart(connection, payload):
         p = connection.execute("SELECT * FROM products WHERE id=? AND active=1",(product_id,)).fetchone()
         if not p:
             raise CheckoutError("A product in your cart is no longer available.")
+        if not shop_available(p,settings):
+            raise CheckoutError("A shop in your cart is currently closed or unavailable. Review your cart.")
         size = field(item,"size",100,True)
         color = field(item,"color",100)
         requested_name = field(item,"requestedName",30)
