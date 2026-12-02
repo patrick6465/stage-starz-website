@@ -59,6 +59,8 @@ logger = logging.getLogger("stage_starz")
 app = Flask(__name__)
 from venmo_sandbox import sandbox as venmo_sandbox_blueprint
 app.register_blueprint(venmo_sandbox_blueprint)
+from store_venmo_preview import checkout as store_venmo_preview_blueprint
+app.register_blueprint(store_venmo_preview_blueprint)
 app.secret_key = SECRET_KEY
 app.config.update(
     MAX_CONTENT_LENGTH=MAX_IMAGE_BYTES,
