@@ -170,3 +170,34 @@ jobs:
           assert b'id="liveVenmo"' not in client.get('/store').data
           print('Public switch, closed shop, server price, verified payment, and repeat-capture checks passed.')
           PY
+
+      - name: Verify Printful size presets and preservation of existing selections
+        run: |
+          python - <<'PY'
+          from jinja2 import Environment, FileSystemLoader
+          from html.parser import HTMLParser
+          env = Environment(loader=FileSystemLoader('templates'), autoescape=True)
+          module = env.get_template('admin.html').make_module(dict(
+              session={}, products=[], settings={}, get_flashed_messages=lambda **kw: []))
+          class Sizes(HTMLParser):
+              def __init__(self, selected):
+                  super().__init__()
+                  self.values={}
+                  self.feed(str(module.size_picker(selected)))
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='input' and 'data-size-value' in a:
+                      assert a['data-size-value'] not in self.values
+                      self.values[a['data-size-value']]='checked' in a
+          new=Sizes([])
+          expected={'One Size','YXS','YS','YM','YL'} | {'YOUTH '+str(n) for n in range(4,21,2)} | {'ADULT '+s for s in ['2XS','XS','S','M','L','XL','2XL','3XL','4XL','5XL','6XL']}
+          assert set(new.values)==expected
+          assert not any(new.values.values())
+          old=['ADULT XXL','ADULT XXXL','YOUTH 4','YM','Custom 42']
+          existing=Sizes(old)
+          assert {s for s,v in existing.values.items() if v}==set(old)
+          assert expected.issubset(existing.values)
+          selected=['ADULT 2XS','ADULT 6XL','YOUTH 20']
+          assert {s for s,v in Sizes(selected).values.items() if v}==set(selected)
+          print('All 25 standard sizes and legacy/custom selections verified.')
+          PY

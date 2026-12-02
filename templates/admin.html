@@ -14,16 +14,16 @@ button,.button{border:0;border-radius:9px;padding:10px 14px;font-weight:900;text
 .product{border-top:1px solid var(--border);padding-top:20px;margin-top:20px}.small{color:#6d7180;font-size:.9rem}
 .size-picker{grid-column:1/-1;border:1px solid var(--border);border-radius:14px;padding:15px;background:#faf8fd}
 .size-picker-title{font-size:.85rem;font-weight:900;margin-bottom:4px}.size-help{color:#6d7180;font-size:.8rem;line-height:1.45;margin-bottom:12px}
-.size-groups{display:grid;grid-template-columns:.72fr 1fr 1.3fr;gap:12px}.size-group{border:1px solid #e4ddeb;border-radius:11px;padding:11px;background:#fff}.size-group-title{font-size:.75rem;font-weight:900;color:#63566f;text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px}
-.size-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:7px}.size-option{display:flex;align-items:center;gap:7px;margin:0;padding:9px 10px;border:1px solid #ddd4e7;border-radius:9px;background:#fff;cursor:pointer;font-size:.8rem;font-weight:800;min-width:0}.size-option:hover{border-color:#9b78ca;background:#faf7ff}.size-option input{width:18px;height:18px;margin:0;flex:0 0 auto;accent-color:var(--purple)}.size-option span{overflow-wrap:anywhere}.custom-size-options:empty{display:none}.custom-size-options{margin-top:8px}
+.size-groups{display:grid;grid-template-columns:minmax(110px,.5fr) minmax(0,1.35fr) minmax(0,1.35fr);gap:12px}.size-group{border:1px solid #e4ddeb;border-radius:11px;padding:11px;background:#fff}.size-group-title{font-size:.75rem;font-weight:900;color:#63566f;text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px}
+.size-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:7px}.size-option{display:flex;align-items:center;gap:7px;margin:0;padding:9px 10px;border:1px solid #ddd4e7;border-radius:9px;background:#fff;cursor:pointer;font-size:.8rem;font-weight:800;min-width:0}.size-option:hover{border-color:#9b78ca;background:#faf7ff}.size-option input{width:18px;height:18px;margin:0;flex:0 0 auto;accent-color:var(--purple)}.size-option span{overflow-wrap:anywhere}.custom-size-options:empty{display:none}.custom-size-options{margin-top:8px}
 body .size-picker .size-picker-title,body .size-picker .size-help,body .size-picker .size-group-title,body .size-picker .size-option,body .size-picker .size-option span,body .size-picker .custom-size-row label,body .size-picker .custom-size-row label span{color:#202234!important}
 .custom-size-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:12px;align-items:end}.custom-size-row label{margin:0}.custom-size-row input{margin-top:5px}.add-size{min-height:39px;background:#ece8f2;color:#2c2335;white-space:nowrap}
 @media(max-width:720px){.grid{grid-template-columns:1fr}.full{grid-column:auto}.size-picker{grid-column:auto}.size-groups{grid-template-columns:1fr}.custom-size-row{grid-template-columns:1fr}.add-size{width:100%}header{align-items:flex-start;flex-direction:column}header>div:last-child{line-height:1.9}}
 </style></head>
 <body>
 {% set general_sizes = ['One Size'] %}
-{% set youth_sizes = ['YOUTH 4','YOUTH 6','YXS','YS','YM','YL'] %}
-{% set adult_sizes = ['ADULT XS','ADULT S','ADULT M','ADULT L','ADULT XL','ADULT XXL','ADULT XXXL'] %}
+{% set youth_sizes = ['YOUTH 4','YOUTH 6','YOUTH 8','YOUTH 10','YOUTH 12','YOUTH 14','YOUTH 16','YOUTH 18','YOUTH 20','YXS','YS','YM','YL'] %}
+{% set adult_sizes = ['ADULT 2XS','ADULT XS','ADULT S','ADULT M','ADULT L','ADULT XL','ADULT 2XL','ADULT 3XL','ADULT 4XL','ADULT 5XL','ADULT 6XL'] %}
 {% set common_sizes = general_sizes + youth_sizes + adult_sizes %}
 {% macro size_picker(selected_sizes) -%}
   <div class="size-picker" data-size-picker>
@@ -46,10 +46,11 @@ body .size-picker .size-picker-title,body .size-picker .size-help,body .size-pic
       <div class="size-group">
         <div class="size-group-title">Adult</div>
         <div class="size-options">
-          {% for size in adult_sizes %}<label class="size-option"><input type="checkbox" data-size-value="{{ size }}" {% if size in selected_sizes %}checked{% endif %}><span>{{ size }}</span></label>{% endfor %}
+          {% for size in adult_sizes %}<label class="size-option"><input type="checkbox" data-size-value="{{ size }}" {% if size in selected_sizes %}checked{% endif %}><span>{{ size[6:] }}</span></label>{% endfor %}
         </div>
       </div>
     </div>
+    {% if selected_sizes|reject("in", common_sizes)|list %}<div class="size-help" style="margin:10px 0 0">Existing custom or legacy sizes are preserved below. To change an old XXL/XXXL label, uncheck it and select 2XL/3XL above.</div>{% endif %}
     <div class="size-options custom-size-options" data-custom-options>
       {% for size in selected_sizes %}{% if size not in common_sizes %}<label class="size-option"><input type="checkbox" data-size-value="{{ size }}" checked><span>{{ size }}</span></label>{% endif %}{% endfor %}
     </div>
