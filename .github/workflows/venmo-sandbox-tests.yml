@@ -267,3 +267,62 @@ jobs:
           assert any(p['id']==valid['id'] for p in products) and not any(p['id']==draft['id'] for p in products)
           print('Valid image saved; invalid photo preserved an unpublished draft.')
           PY
+
+
+      - name: Verify automatic large product photo optimization
+        env:
+          DATABASE_URL: postgresql://testuser:testpassword@127.0.0.1:5432/stage_starz_test
+          SECRET_KEY: test-only-not-production
+          ADMIN_USERNAME: smoke-test
+          ADMIN_PASSWORD: smoke-test-only
+        run: |
+          python - <<'PY'
+          import tempfile
+          from pathlib import Path
+          from PIL import Image
+          from werkzeug.datastructures import FileStorage
+          from seo_launch import app
+          from persistent_media import MAX_PRODUCT_SOURCE_BYTES, MAX_SOURCE_BYTES, _normalize_image, save_product_image
+          from database import get_db
+          assert MAX_PRODUCT_SOURCE_BYTES == 100 * 1024 * 1024
+          # Uncompressed PNG exceeds the former cap without requiring large random buffers.
+          with tempfile.TemporaryFile() as source:
+              Image.new('RGB',(3200,3200),'purple').save(source,format='PNG',compress_level=0)
+              assert MAX_SOURCE_BYTES < source.tell() < MAX_PRODUCT_SOURCE_BYTES
+              source.seek(0)
+              try:
+                  _normalize_image(source)
+                  raise AssertionError('General image limit must remain unchanged')
+              except ValueError as error:
+                  assert '25 MB' in str(error)
+              source.seek(0)
+              client=app.test_client()
+              with client.session_transaction() as session:
+                  session['admin_logged_in']=True
+                  session['admin_role']='owner'
+              response=client.post('/admin/product/save',data={'name':'CI Large Product Photo','category':'CI','price':'20','sizes':'ADULT M','colors':'Default','active':'on','shop_type':'everyday','product_image':(source,'large.png')},content_type='multipart/form-data',follow_redirects=True)
+              assert response.status_code==200 and b'Product added successfully' in response.data
+          db=get_db()
+          row=db.execute("SELECT active,image_url FROM products WHERE name=?",('CI Large Product Photo',)).fetchone()
+          assert row['active']==1 and row['image_url']
+          asset=db.execute("SELECT size_bytes,data FROM media_assets WHERE filename=?",(Path(row['image_url']).name,)).fetchone()
+          db.close()
+          import io
+          with Image.open(io.BytesIO(asset['data'])) as optimized:
+              assert max(optimized.size)<=2400 and optimized.size[0]==optimized.size[1]
+          assert asset['size_bytes'] < 1024 * 1024
+          # File length is checked before decoding.
+          with tempfile.TemporaryFile() as oversized:
+              oversized.truncate(MAX_PRODUCT_SOURCE_BYTES+1)
+              try:
+                  _normalize_image(oversized,source_limit=MAX_PRODUCT_SOURCE_BYTES)
+                  raise AssertionError('Oversize photo was accepted')
+              except ValueError as error:
+                  assert '100 MB' in str(error)
+          transparent=io.BytesIO()
+          Image.new('RGBA',(32,32),(255,0,0,128)).save(transparent,format='PNG')
+          output,mime=_normalize_image(transparent,source_limit=MAX_PRODUCT_SOURCE_BYTES)
+          with Image.open(io.BytesIO(output)) as result:
+              assert result.convert('RGBA').getpixel((16,16))[3]==128
+          print('Large photo optimized, transparency preserved, request and size limits enforced.')
+          PY

@@ -30,6 +30,7 @@ if register_heif_opener is not None:
         pass
 
 MAX_SOURCE_BYTES = 25 * 1024 * 1024
+MAX_PRODUCT_SOURCE_BYTES = 100 * 1024 * 1024
 MAX_IMAGE_DIMENSION = 2400
 # Current flagship phones can create roughly 200 MP JPEGs. Pillow's default
 # decompression-bomb guard rejects those before we get a chance to resize them,
@@ -111,13 +112,25 @@ def _trim_transparent_margins(image):
     return rgba.crop(crop_box)
 
 
-def _normalize_image(raw: bytes) -> tuple[bytes, str]:
+def _normalize_image(raw, *, source_limit: int = MAX_SOURCE_BYTES) -> tuple[bytes, str]:
+    """Normalize bytes or a seekable upload stream without duplicating large files."""
     if Image is None:
         raise ValueError("Image processing is temporarily unavailable. Please try again shortly.")
-    if not raw:
+    if isinstance(raw, bytes):
+        source_size = len(raw)
+        source = io.BytesIO(raw)
+    else:
+        try:
+            raw.seek(0, io.SEEK_END)
+            source_size = raw.tell()
+            raw.seek(0)
+            source = raw
+        except (OSError, ValueError, AttributeError) as error:
+            raise ValueError("That photo could not be read. Please choose it again.") from error
+    if not source_size:
         raise ValueError("That image file is empty. Please choose another photo.")
-    if len(raw) > MAX_SOURCE_BYTES:
-        raise ValueError("That photo is too large. Please choose an image under 25 MB.")
+    if source_size > source_limit:
+        raise ValueError(f"That photo is too large. Please choose an image no larger than {source_limit // (1024 * 1024)} MB.")
 
     previous_pixel_limit = getattr(Image, "MAX_IMAGE_PIXELS", None)
     try:
@@ -125,7 +138,7 @@ def _normalize_image(raw: bytes) -> tuple[bytes, str]:
         # reading the header. Temporarily disable that built-in threshold, then
         # immediately enforce our own hard pixel ceiling before decoding.
         Image.MAX_IMAGE_PIXELS = None
-        with Image.open(io.BytesIO(raw)) as opened:
+        with Image.open(source) as opened:
             try:
                 opened.seek(0)
             except Exception:
@@ -188,16 +201,12 @@ def _normalize_image(raw: bytes) -> tuple[bytes, str]:
     try:
         image.save(output, format="WEBP", quality=88, method=5)
     except OSError:
-        # Extremely unusual Pillow builds may lack WEBP support. JPEG remains a
-        # safe browser format; flatten transparency against white when needed.
-        if image.mode == "RGBA":
-            background = Image.new("RGB", image.size, "white")
-            background.paste(image, mask=image.getchannel("A"))
-            image = background
-        else:
-            image = image.convert("RGB")
+        # Preserve transparency even if this build cannot encode WebP.
         output = io.BytesIO()
-        image.save(output, format="JPEG", quality=88, optimize=True)
+        if image.mode == "RGBA":
+            image.save(output, format="PNG", optimize=True)
+            return output.getvalue(), "image/png"
+        image.convert("RGB").save(output, format="JPEG", quality=88, optimize=True)
         return output.getvalue(), "image/jpeg"
 
     return output.getvalue(), "image/webp"
@@ -223,19 +232,16 @@ def _store_asset(filename: str, original_name: str, mime_type: str, data: bytes)
     connection.close()
 
 
-def save_persistent_image(file_storage) -> str:
-    """Normalize a user image, save it to persistent DB storage, and mirror it to disk."""
+def save_persistent_image(file_storage, *, source_limit: int = MAX_SOURCE_BYTES) -> str:
+    """Normalize a user image, save only the optimized copy, and mirror it to disk."""
     if not file_storage or not file_storage.filename:
         return ""
 
     original_name = secure_filename(file_storage.filename) or "stage-starz-photo"
-    try:
-        raw = file_storage.read(MAX_SOURCE_BYTES + 1)
-    except Exception as error:
-        raise ValueError("That photo could not be read. Please choose it again.") from error
-
-    data, mime_type = _normalize_image(raw)
-    extension = ".webp" if mime_type == "image/webp" else ".jpg"
+    # Werkzeug spools large multipart uploads to disk. Pass the seekable stream
+    # directly to Pillow rather than reading a 100 MB source into memory twice.
+    data, mime_type = _normalize_image(file_storage.stream, source_limit=source_limit)
+    extension = {"image/webp": ".webp", "image/png": ".png", "image/jpeg": ".jpg"}[mime_type]
     stem = Path(original_name).stem[:60] or "stage-starz-photo"
     filename = f"{stem}-{uuid.uuid4().hex[:10]}{extension}"
 
@@ -244,6 +250,11 @@ def save_persistent_image(file_storage) -> str:
     UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
     (UPLOAD_FOLDER / filename).write_bytes(data)
     return f"/uploads/{filename}"
+
+
+def save_product_image(file_storage) -> str:
+    """Store merchandise photos up to 100 MB; retain the shared pixel safeguards."""
+    return save_persistent_image(file_storage, source_limit=MAX_PRODUCT_SOURCE_BYTES)
 
 
 def delete_persistent_image(image_url: str) -> None:

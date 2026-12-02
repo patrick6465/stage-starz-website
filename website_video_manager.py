@@ -387,14 +387,14 @@ def register_website_video_manager(app, permission_required, log_activity=None) 
     ensure_video_schema()
     VIDEO_FOLDER.mkdir(parents=True, exist_ok=True)
 
-    # Images still enforce their own 25 MB source limit. The larger request cap is
+    # Product photos allow 100 MB each; other images retain 25 MB. The larger request cap is
     # needed only so the dedicated website media uploader can receive large files.
     app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
 
     @app.errorhandler(413)
     def website_media_too_large(_error):
         flash(
-            "That upload is too large. Website videos and GIFs can be up to 450 MB; photos can be up to 25 MB.",
+            "That upload is too large. Website videos and GIFs can be up to 450 MB; store product photos up to 100 MB each, other photos up to 25 MB. Combined uploads must fit the 460 MB request limit.",
             "error",
         )
         return redirect(request.referrer or "/admin")

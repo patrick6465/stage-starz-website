@@ -25,6 +25,7 @@ from persistent_media import (
     delete_persistent_image,
     register_persistent_media,
     save_persistent_image,
+    save_product_image,
 )
 from persistent_videos import register_persistent_videos
 from product_media_caption_support import install_product_media_captions
@@ -89,7 +90,7 @@ register_homepage_shop_banner_library(app)
 register_product_media_gallery(
     app,
     permission_required,
-    save_persistent_image,
+    save_product_image,
     delete_persistent_image,
     log_activity,
 )
