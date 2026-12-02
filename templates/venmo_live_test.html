@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Private live Venmo test</title><style>body{background:#17102a;color:white;font:16px system-ui;padding:24px}main{max-width:620px;margin:auto}a{color:#76e4e4}.warn{background:#4b331c;padding:16px;border-radius:10px}venmo-button{display:block;max-width:300px;margin:20px 0}venmo-button[hidden]{display:none}</style></head><body><main>
+<a href="/admin/store">Return to Store Manager</a><h1>Private live Venmo test</h1>
+<p class="warn"><strong>REAL MONEY — $1.00 USD.</strong> One-time payment verification only. No merchandise order is created. Use a separate, consenting buyer's eligible Venmo account, not the receiving merchant account. Payment processing fees may apply; any refund must be handled separately in PayPal.</p>
+{% if row.capture_id %}<h2>Payment verified</h2><p>Capture reference: {{ row.capture_id }}</p><p>Signed webhook: {{ 'Received and verified' if row.webhook_event_id else 'Not yet received; refresh to check' }}</p><p>Do not pay again.</p>
+{% else %}<p><label><input type="checkbox" id="consent"> I understand this is a real one-dollar payment.</label></p><venmo-button id="pay" hidden></venmo-button><p id="status" role="status">Checking live availability…</p>
+<script>
+const statusEl=document.getElementById("status"),button=document.getElementById("pay"),consent=document.getElementById("consent");
+let busy=false,approved=false;
+async function post(path,body){const response=await fetch("/admin/store/venmo-live-test/"+path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Test-CSRF":{{ csrf|tojson }}},body:JSON.stringify(body)});const r=await response.json();if(!response.ok)throw Error(r.error||"Test request failed.");return r}
+async function init(){try{const sdk=await window.paypal.createInstance({clientId:{{ client_id|tojson }},components:["venmo-payments"],pageType:"checkout"});const methods=await sdk.findEligibleMethods({currencyCode:"USD"});if(!methods.isEligible("venmo")){statusEl.textContent="Venmo is not available in this browser.";return}
+const payment=sdk.createVenmoOneTimePaymentSession({async onApprove(data){approved=true;button.hidden=true;statusEl.textContent="Verifying real payment…";try{await post("capture",{orderId:data.orderId});location.reload()}catch(e){statusEl.textContent=e.message}},onCancel(){busy=false;statusEl.textContent="Canceled. Check PayPal if you are uncertain whether payment occurred."},onError(){statusEl.textContent="Payment error. Review PayPal activity before attempting again."}});
+function update(){button.hidden=!consent.checked||busy||approved}
+consent.addEventListener("change",update);update();statusEl.textContent="Ready for one real $1.00 payment.";
+button.addEventListener("click",()=>{if(!consent.checked||busy||approved)return;busy=true;payment.start({presentationMode:"auto"},post("create",{}).then(r=>({orderId:r.id}))).catch(e=>{busy=false;update();statusEl.textContent=e.message||"Check payment status before retrying."})});
+}catch(e){statusEl.textContent="Unable to initialize live Venmo."}}
+</script><script async src="https://www.paypal.com/web-sdk/v6/core" onload="init()" onerror="document.getElementById('status').textContent='Unable to load PayPal.'"></script>{% endif %}
+</main></body></html>
