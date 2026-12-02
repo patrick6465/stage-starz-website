@@ -228,3 +228,42 @@ jobs:
           assert rejected.status_code==400 and 'name to print' in rejected.get_json()['error'],rejected.get_json()
           print('Required-name API flag, storefront and studio-order guard passed.')
           PY
+
+
+      - name: Test product creation with a real photo and a rejected photo
+        env:
+          DATABASE_URL: postgresql://testuser:testpassword@127.0.0.1:5432/stage_starz_test
+          SECRET_KEY: test-only-not-production
+          ADMIN_USERNAME: smoke-test
+          ADMIN_PASSWORD: smoke-test-only
+        run: |
+          python - <<'PY'
+          from seo_launch import app
+          from database import get_db
+          from PIL import Image
+          import io
+          client=app.test_client()
+          with client.session_transaction() as session:
+              session['admin_logged_in']=True
+              session['admin_role']='owner'
+          def post(name, file):
+              return client.post('/admin/product/save',data={'name':name,'category':'CI','price':'20','sizes':'ADULT M','colors':'Default','active':'on','require_name':'on','shop_type':'everyday','product_image':file},content_type='multipart/form-data',follow_redirects=True)
+          image=io.BytesIO()
+          Image.new('RGB',(40,40),'purple').save(image,format='PNG')
+          image.seek(0)
+          success=post('CI Photo Product',(image,'test.png'))
+          assert success.status_code==200
+          assert b'Product added successfully' in success.data,success.status_code
+          bad=post('CI Rejected Photo Product',(io.BytesIO(b'not an image'),'bad.png'))
+          assert bad.status_code==200 and b'Product added as a HIDDEN draft' in bad.data
+          db=get_db()
+          rows={r['name']:dict(r) for r in db.execute("SELECT * FROM products WHERE name IN (?,?)",('CI Photo Product','CI Rejected Photo Product')).fetchall()}
+          db.close()
+          valid=rows['CI Photo Product']
+          draft=rows['CI Rejected Photo Product']
+          assert valid['active']==1 and valid['image_url'] and valid['require_name']==1 and valid['shop_type']=='everyday'
+          assert draft['active']==0 and not draft['image_url'] and draft['require_name']==1 and draft['shop_type']=='everyday'
+          products=client.get('/api/products').get_json()
+          assert any(p['id']==valid['id'] for p in products) and not any(p['id']==draft['id'] for p in products)
+          print('Valid image saved; invalid photo preserved an unpublished draft.')
+          PY

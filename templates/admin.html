@@ -7,6 +7,7 @@
 *{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:var(--bg);color:#202234}
 header{padding:16px 4vw;background:linear-gradient(115deg,#4d1f91,var(--purple),var(--teal));color:white;display:flex;justify-content:space-between;align-items:center;gap:16px}
 header a{color:white}.wrap{width:min(1200px,calc(100% - 28px));margin:26px auto 60px}.card{background:white;border:1px solid var(--border);border-radius:16px;padding:20px;margin-bottom:22px;box-shadow:0 8px 22px rgba(40,25,70,.07)}
+ .store-save-message{border:2px solid #4c9b71!important;color:#154b32!important;background:#ecfff3!important;font-weight:800;line-height:1.5}.store-save-message[data-category="error"]{border-color:#c03d4e!important;color:#801b2b!important;background:#fff0f2!important}.store-save-message[data-category="warning"]{border-color:#ba7925!important;color:#75480a!important;background:#fff5df!important}.store-save-message *{color:inherit!important}
 h1,h2{margin-top:0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.full{grid-column:1/-1}
 label{display:block;font-size:.85rem;font-weight:800;margin-bottom:5px}input,textarea,select{width:100%;padding:10px;border:1px solid #cbc3d6;border-radius:8px}
 .check{display:flex;align-items:center;gap:8px}.check input{width:auto}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
@@ -62,7 +63,7 @@ body .size-picker .size-picker-title,body .size-picker .size-help,body .size-pic
 {%- endmacro %}
 <header><div><strong>Stage Starz Store Manager</strong></div><div><a href="/admin">Command Center</a> &nbsp; <a href="/store" target="_blank">View Store</a> &nbsp; <a href="/admin/media">Media Library</a> &nbsp; <a href="/admin/logout">Log Out</a></div></header>
 <div class="wrap">
-  {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="card">{{ message }}</div>{% endfor %}{% endwith %}
+  {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="card store-save-message" data-category="{{ category }}" role="alert">{{ message }}</div>{% endfor %}{% endwith %}
   {% if session.get('admin_role') == 'owner' %}
   <section class="card">
     <h2>Venmo Checkout Testing</h2>
@@ -213,6 +214,45 @@ body .size-picker .size-picker-title,body .size-picker .size-help,body .size-pic
     const form=picker.closest('form');
     if(form)form.addEventListener('submit',function(){syncPicker(picker,false);});
     syncPicker(picker,false);
+  });
+  // Preserve the non-file fields of an attempted new product across a failed
+  // POST/redirect. Never store images or customer information in the browser.
+  document.addEventListener('DOMContentLoaded',function(){
+    const form=document.querySelector('#new-product form[action="/admin/product/save"]');
+    if(!form)return;
+    const key='ss-new-product-attempt-v1';
+    const messages=Array.from(document.querySelectorAll('.store-save-message'));
+    const saved=messages.some(el=>/^Product added (successfully|as a HIDDEN draft|\(#)/.test(el.textContent.trim()));
+    const names=['name','category','description','price','sale_price','fulfillment_fee','stock','sizes','colors','emoji','show_color','allow_name','require_name','active','shop_type'];
+    try{
+      if(saved)sessionStorage.removeItem(key);
+      const previous=!saved&&sessionStorage.getItem(key);
+      if(previous){
+        const values=JSON.parse(previous);
+        names.forEach(name=>{
+          const el=form.elements.namedItem(name);
+          if(!el||name==='sizes'||!(name in values))return;
+          if(el.type==='checkbox')el.checked=Boolean(values[name]);else el.value=values[name];
+        });
+        const picker=form.querySelector('[data-size-picker]');
+        if(picker&&typeof values.sizes==='string'){
+          picker.querySelectorAll('[data-size-value]').forEach(box=>box.checked=false);
+          values.sizes.split(',').map(clean).filter(Boolean).forEach(value=>{
+            const box=Array.from(picker.querySelectorAll('[data-size-value]')).find(b=>clean(b.dataset.sizeValue).toLowerCase()===value.toLowerCase());
+            if(box)box.checked=true;
+            else{picker.querySelector('[data-custom-size]').value=value;addCustomSize(picker);}
+          });
+          syncPicker(picker,false);
+        }
+        const note=document.createElement('p');note.className='small';note.textContent='Your last unsaved product entry was restored. Please reselect its photo if needed.';form.prepend(note);
+      }
+      form.addEventListener('submit',function(){
+        const data={};
+        names.forEach(name=>{const el=form.elements.namedItem(name);if(el)data[name]=el.type==='checkbox'?el.checked:el.value;});
+        try{sessionStorage.setItem(key,JSON.stringify(data));}catch(e){}
+      });
+    }catch(e){}
+    if(messages.length&&messages.some(el=>el.dataset.category==='error'||el.dataset.category==='warning'))messages[0].scrollIntoView({block:'center'});
   });
 })();
 </script>
