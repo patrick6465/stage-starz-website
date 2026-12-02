@@ -1,0 +1,183 @@
+"""Live Venmo API and durable, idempotent merchandise order reconciliation.
+
+Not registered with the public storefront until the activation gate is configured.
+Sandbox credentials and records are never used here.
+"""
+import base64
+import json
+import os
+import re
+import secrets
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from database import get_db
+
+BASE = "https://api-m.paypal.com"
+
+
+class PaymentError(RuntimeError):
+    pass
+
+
+def credentials():
+    return os.getenv("PAYPAL_LIVE_CLIENT_ID", ""), os.getenv("PAYPAL_LIVE_CLIENT_SECRET", "")
+
+
+def configured():
+    return bool(all(credentials()) and os.getenv("PAYPAL_LIVE_WEBHOOK_ID")
+                and os.getenv("PAYPAL_LIVE_READY") == "1")
+
+
+def enabled(connection):
+    if not configured():
+        return False
+    row = connection.execute("SELECT value FROM settings WHERE key=?", ("allow_live_venmo",)).fetchone()
+    return bool(row and row["value"] == "1")
+
+
+def api(path, method="GET", body=None, token=None, request_id=None):
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    else:
+        client, secret = credentials()
+        if not client or not secret:
+            raise PaymentError("Live credentials are missing.")
+        headers["Authorization"] = "Basic " + base64.b64encode((client+":"+secret).encode()).decode()
+    if isinstance(body, dict):
+        body = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    elif body is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    if request_id:
+        headers["PayPal-Request-Id"] = request_id
+    try:
+        with urlopen(Request(BASE+path,data=body,headers=headers,method=method),timeout=20) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        raise PaymentError("PayPal returned HTTP "+str(exc.code)) from None
+
+
+def token():
+    return api("/v1/oauth2/token","POST",b"grant_type=client_credentials")["access_token"]
+
+
+def schema(connection):
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS store_venmo_live_payments (
+            checkout_id TEXT PRIMARY KEY,
+            paypal_order_id TEXT UNIQUE,
+            capture_request_id TEXT UNIQUE NOT NULL,
+            capture_id TEXT UNIQUE,
+            order_id INTEGER UNIQUE REFERENCES orders(id),
+            amount TEXT NOT NULL,
+            quote_json TEXT NOT NULL,
+            buyer_key TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Created',
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    connection.commit()
+
+
+def valid_id(value):
+    return isinstance(value,str) and bool(re.fullmatch(r"[A-Za-z0-9-]{1,64}",value))
+
+
+def verified_capture(result, row):
+    """Require PayPal's own order record, not browser claims or webhook amounts."""
+    units = result.get("purchase_units",[])
+    caps = [c for u in units for c in u.get("payments",{}).get("captures",[])]
+    if (result.get("id") != row["paypal_order_id"]
+            or result.get("status") != "COMPLETED"
+            or "venmo" not in result.get("payment_source",{})
+            or len(units) != 1 or len(caps) != 1
+            or units[0].get("reference_id") != row["checkout_id"]):
+        raise PaymentError("Payment is not a completed, matching Venmo order.")
+    cap = caps[0]
+    amount = cap.get("amount",{})
+    try:
+        match = Decimal(amount.get("value","NaN")) == Decimal(row["amount"])
+    except (InvalidOperation, TypeError):
+        match = False
+    if (cap.get("status") != "COMPLETED" or not valid_id(cap.get("id"))
+            or amount.get("currency_code") != "USD" or not match):
+        raise PaymentError("Payment capture amount or status does not match.")
+    return cap["id"]
+
+
+def record_verified_order(connection, paypal_order_id, result):
+    """Caller owns transaction. Payment and order rows commit together or neither does."""
+    if connection.backend == "postgresql":
+        lock = " FOR UPDATE"
+    else:
+        connection.execute("BEGIN IMMEDIATE")
+        lock = ""
+    row = connection.execute(
+        "SELECT * FROM store_venmo_live_payments WHERE paypal_order_id=?"+lock,
+        (paypal_order_id,)).fetchone()
+    if not row:
+        raise PaymentError("Unknown live checkout.")
+    capture_id = verified_capture(result,row)
+    if row["order_id"] is not None:
+        if row["capture_id"] != capture_id:
+            raise PaymentError("Payment reference mismatch.")
+        existing = connection.execute("SELECT order_number FROM orders WHERE id=?",(row["order_id"],)).fetchone()
+        return {"order_id":row["order_id"],"order_number":existing["order_number"],"capture_id":capture_id,
+                "amount":row["amount"],"new":False}
+    quote = json.loads(row["quote_json"])
+    c,t = quote["customer"],quote["totals"]
+    if Decimal(t["total"]) != Decimal(row["amount"]):
+        raise PaymentError("Stored quote mismatch.")
+    # Random suffix avoids the existing manual checkout's MAX(id)+1 collision.
+    number = "SS-"+date.today().strftime("%Y%m%d")+"-V"+secrets.token_hex(5).upper()
+    sql = """INSERT INTO orders(order_number,customer_name,customer_email,customer_phone,
+        payment_method,fulfillment_method,notes,subtotal,name_fees,fulfillment_fees,shipping_fee,tax,total,status)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'New')"""
+    if connection.backend == "postgresql":
+        sql += " RETURNING id"
+    cursor = connection.execute(sql,(number,c["name"],c["email"],c["phone"],"Venmo Online",
+        c["fulfillment_method"],c["notes"],*[float(t[k]) for k in
+        ("subtotal","name_fees","fulfillment_fees","shipping_fee","tax","total")]))
+    order_id = cursor.fetchone()["id"] if connection.backend=="postgresql" else cursor.lastrowid
+    for i in quote["items"]:
+        connection.execute("""INSERT INTO order_items(order_id,product_id,product_name,size,color,
+            requested_name,item_price,name_fee,fulfillment_fee,quantity) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (order_id,i["id"],i["name"],i["size"],i["color"],i["requestedName"],float(i["price"]),
+            float(i["nameFee"]),float(i["fulfillmentFee"]),i["quantity"]))
+    connection.execute("""UPDATE store_venmo_live_payments SET capture_id=?,order_id=?,status='Paid'
+        WHERE checkout_id=?""",(capture_id,order_id,row["checkout_id"]))
+    return {"order_id":order_id,"order_number":number,"capture_id":capture_id,"amount":row["amount"],
+            "email":c["email"],"new":True}
+
+
+def reconcile(paypal_order_id, result):
+    connection = get_db()
+    try:
+        schema(connection)
+        record = record_verified_order(connection,paypal_order_id,result)
+        connection.commit()
+        return record
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def verify_webhook(event, headers, access_token):
+    webhook_id = os.getenv("PAYPAL_LIVE_WEBHOOK_ID")
+    if not webhook_id:
+        return False
+    data = {"webhook_id":webhook_id,"webhook_event":event}
+    for key,header in (("auth_algo","PAYPAL-AUTH-ALGO"),("cert_url","PAYPAL-CERT-URL"),
+                       ("transmission_id","PAYPAL-TRANSMISSION-ID"),("transmission_sig","PAYPAL-TRANSMISSION-SIG"),
+                       ("transmission_time","PAYPAL-TRANSMISSION-TIME")):
+        data[key] = headers.get(header,"")
+        if not data[key]:
+            return False
+    response = api("/v1/notifications/verify-webhook-signature","POST",data,token=access_token)
+    return response.get("verification_status") == "SUCCESS"
