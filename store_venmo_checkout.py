@@ -3,7 +3,7 @@ import json
 import secrets
 from flask import request, session, jsonify, current_app
 from database import get_db
-from store_checkout_pricing import quote_cart, money, CheckoutError
+from store_checkout_pricing import quote_cart, money, CheckoutError, verify_shop_items, shop_kind
 from store_venmo_live import live, enabled, schema, api, token, valid_id, reconcile, PaymentError
 
 
@@ -102,6 +102,11 @@ def public_capture():
         if result.get("status")=="APPROVED":
             if not can_capture:
                 return error("Online payments are currently disabled. No new capture was requested.",409)
+            # A shop may close between order creation and buyer approval.
+            try:
+                verify_shop_items(db,json.loads(row["quote_json"])["items"])
+            except CheckoutError as exc:
+                return error(str(exc)+" No new capture was requested.",409)
             api(path+"/capture","POST",{},token=access,request_id=row["capture_request_id"])
             result=api(path,token=access)
         record=reconcile(order_id,result)
@@ -152,7 +157,15 @@ def launch_check():
                 WHERE table_schema=current_schema() AND table_name='products' ORDER BY ordinal_position""").fetchall()]
         else:
             columns=[r["name"] for r in db.execute("PRAGMA table_info(products)").fetchall()]
+        shop_groups=[]
+        if "shop_type" in columns:
+            shop_groups=[dict(r) for r in db.execute("""SELECT shop_type, COUNT(*) AS total,
+                SUM(CASE WHEN active=1 THEN 1 ELSE 0 END) AS active
+                FROM products GROUP BY shop_type ORDER BY shop_type""").fetchall()]
+            for group in shop_groups:
+                group["recognized"]=shop_kind(group)
         response=current_app.make_response(render_template("venmo_launch_check.html",checks=checks,flags=flags,
+            shop_groups=shop_groups,
             categories=categories,columns=columns,template_hash=digest,
             two_shops="Everyday Stage Starz Shop" in source and "Official Spirit Wear" in source,
             live_template='id="liveVenmo"' in source))
