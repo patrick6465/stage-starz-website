@@ -62,6 +62,14 @@ body .size-picker .size-picker-title,body .size-picker .size-help,body .size-pic
 <header><div><strong>Stage Starz Store Manager</strong></div><div><a href="/admin">Command Center</a> &nbsp; <a href="/store" target="_blank">View Store</a> &nbsp; <a href="/admin/media">Media Library</a> &nbsp; <a href="/admin/logout">Log Out</a></div></header>
 <div class="wrap">
   {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="card">{{ message }}</div>{% endfor %}{% endwith %}
+  {% if session.get('admin_role') == 'owner' %}
+  <section class="card">
+    <h2>Venmo Checkout Testing</h2>
+    <p class="small">Private sandbox testing only. No real payments or merchandise orders are created.</p>
+    <div class="actions"><a class="primary" href="/admin/venmo-store-preview" target="_blank" rel="noopener" style="display:inline-block;padding:10px 16px;border-radius:6px;background:#1466b8;color:#fff;text-decoration:none">Venmo Checkout Test</a></div>
+  </section>
+  {% endif %}
+
   <section class="card">
     <h2>Store Settings</h2>
     <form method="post" action="/admin/settings/save">
