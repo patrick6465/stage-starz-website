@@ -3011,6 +3011,10 @@ def create_order():
         return jsonify({"error": "Name, email, and payment method are required."}), 400
     if not items:
         return jsonify({"error": "The cart is empty."}), 400
+    # Online payments must never be recorded by the unverified manual endpoint.
+    # Keep Cash for compatibility with previously loaded studio checkout pages.
+    if payment not in {"Pay at Studio", "Cash"}:
+        return jsonify({"error": "Please refresh the shop and choose Pay at Studio."}), 400
 
     fulfillment = str(customer.get("fulfillment_method", "Studio Pickup")).strip()
     if fulfillment not in {"Studio Pickup", "Customer Shipping"}:
@@ -8594,10 +8598,13 @@ def store_manager():
         "SELECT * FROM products ORDER BY category, name"
     ).fetchall()
     connection.close()
+    if not session.get("store_payment_settings_csrf"):
+        session["store_payment_settings_csrf"] = secrets.token_urlsafe(32)
     return render_template(
         "admin.html",
         products=rows_to_products(rows),
         settings=get_settings(),
+        payment_settings_csrf=session["store_payment_settings_csrf"],
     )
 
 
@@ -8688,6 +8695,27 @@ def delete_product(product_id: int):
     connection.commit()
     connection.close()
     log_activity("Product deleted", product["name"] if product else f"Product #{product_id}")
+    return redirect(url_for("store_manager"))
+
+
+@app.route("/admin/store/payment-settings", methods=["POST"])
+@permission_required("store")
+def save_store_payment_settings():
+    expected = session.get("store_payment_settings_csrf", "")
+    if not expected or not secrets.compare_digest(expected, request.form.get("csrf", "")):
+        abort(403)
+    enabled = "1" if request.form.get("allow_live_venmo") == "on" else "0"
+    connection = get_db()
+    try:
+        connection.execute(
+            "INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            ("allow_live_venmo", enabled),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    log_activity("Store payment preference updated", "Online Venmo requested " + ("on" if enabled == "1" else "off"))
+    flash("Payment preference saved. Live Venmo is not yet activated; customers currently pay at the studio.", "success")
     return redirect(url_for("store_manager"))
 
 
