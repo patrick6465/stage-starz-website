@@ -43,10 +43,10 @@ class DatabaseConnection:
         return self.connection.execute(self._sql(statement), tuple(parameters))
 
     def executemany(self, statement: str, parameter_rows):
-        return self.connection.executemany(
-            self._sql(statement),
-            parameter_rows,
-        )
+        if self.backend == "postgresql":
+            with self.connection.cursor() as cursor:
+                return cursor.executemany(self._sql(statement), parameter_rows)
+        return self.connection.executemany(self._sql(statement), parameter_rows)
 
     def commit(self) -> None:
         self.connection.commit()
@@ -123,12 +123,6 @@ def init_db() -> None:
             cursor.execute(
                 "ALTER TABLE products ADD COLUMN show_color INTEGER NOT NULL DEFAULT 1"
             )
-
-    # Preserve production shop assignments and support fresh databases.
-    if connection.backend == "postgresql":
-        cursor.execute("ALTER TABLE products ADD COLUMN IF NOT EXISTS shop_type TEXT NOT NULL DEFAULT 'spirit'")
-    elif "shop_type" not in columns:
-        cursor.execute("ALTER TABLE products ADD COLUMN shop_type TEXT NOT NULL DEFAULT 'spirit'")
 
     id_column = "SERIAL PRIMARY KEY" if connection.backend == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
 
@@ -2341,8 +2335,7 @@ def init_db() -> None:
         "name_fee": "10.00",
         "sales_tax_rate": "0.06",
         "customer_shipping_fee": "0.00",
-        "allow_customer_shipping": "0",
-        "spirit_wear_open": "0",
+        "allow_customer_shipping": "1",
     }
     for key, value in defaults.items():
         cursor.execute(

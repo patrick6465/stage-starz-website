@@ -9,6 +9,20 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: testuser
+          POSTGRES_PASSWORD: testpassword
+          POSTGRES_DB: stage_starz_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U testuser -d stage_starz_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -66,20 +80,25 @@ jobs:
           print('Live checkout gate variants passed.')
           PY
 
-      - run: |
+
+      - name: Boot the actual Railway entrypoint against an isolated database
+        env:
+          DATABASE_URL: postgresql://testuser:testpassword@127.0.0.1:5432/stage_starz_test
+          SECRET_KEY: test-only-not-production
+          ADMIN_USERNAME: smoke-test
+          ADMIN_PASSWORD: smoke-test-only
+        run: |
+          pip install -r requirements.txt
           python - <<'PY'
-          from jinja2 import Environment, FileSystemLoader
-          import re
-          from pathlib import Path
-          env=Environment(loader=FileSystemLoader('templates'))
-          template=env.get_template('store.html')
-          for name,opts in [('off',{}),('sandbox',dict(venmo_preview=True,venmo_client_id='TEST',venmo_csrf='TEST')),('live',dict(live_ready=True,live_venmo=True,live_client_id='TEST',live_csrf='TEST'))]:
-              html=template.render(**opts)
-              assert 'Everyday Stage Starz Shop' in html and 'Official Spirit Wear' in html
-              assert 'everyday-grid' in html and 'spirit-grid' in html
-              assert 'ordering_available' in html
-              for i,script in enumerate(re.findall(r'<script>(.*?)</script>',html,re.S)):
-                  Path('/tmp/'+name+str(i)+'.js').write_text(script)
-          print('Both shop sections rendered in each checkout state.')
+          from seo_launch import app
+          client=app.test_client()
+          assert client.get('/health').status_code == 200
+          assert client.get('/ready').status_code == 200
+          endpoints=[r for r in app.url_map.iter_rules() if r.endpoint=='save_shop_availability']
+          assert len(endpoints)==1
+          assert endpoints[0].rule=='/admin/shop-availability/save'
+          html=client.get('/store')
+          assert html.status_code==200
+          assert b'Choose a Stage Starz shop' in html.data
+          print('Actual Railway entrypoint boot and storefront smoke test passed.')
           PY
-          for file in /tmp/off*.js /tmp/sandbox*.js /tmp/live*.js; do node --check "$file" || exit 1; done

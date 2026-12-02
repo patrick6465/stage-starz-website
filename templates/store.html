@@ -62,14 +62,13 @@
     <button class="cart-btn" onclick="toggleCart()">Cart (<span id="cartCount">0</span>)</button>
   </div>
 </header>
-{% if venmo_preview %}<p style="background:#fff4c6;padding:16px;text-align:center;font-weight:bold">PRIVATE SANDBOX — test merchandise only; no real orders or payments. Studio Pickup only.</p>{% endif %}<section class="hero"><h2>Stardust Ship-it-Shop</h2><p>Shop apparel, bags, gifts, and accessories. Product fulfillment fees and optional name charges are calculated automatically.</p></section>
+{% if venmo_preview %}<p style="background:#fff4c6;padding:16px;text-align:center;font-weight:bold">PRIVATE SANDBOX — test merchandise only; no real orders or payments. Studio Pickup only.</p>{% endif %}<section class="hero"><h2>Official Stage Starz Spirit Wear</h2><p>Shop apparel, bags, gifts, and accessories. Product fulfillment fees and optional name charges are calculated automatically.</p></section>
 <main>
   <div class="toolbar">
     <input id="search" placeholder="Search products">
     <select id="category"><option value="">All categories</option></select>
   </div>
-  <section id="shop-everyday" style="margin:26px 0"><h2>Everyday Stage Starz Shop</h2><p style="font-weight:bold;color:#168069">Year-Round • Ordering Open</p><div id="everyday-grid" class="grid"></div></section>
-  <section id="shop-spirit" style="margin:32px 0"><h2>Official Spirit Wear</h2><p id="spirit-status" style="font-weight:bold"></p><div id="spirit-grid" class="grid"></div></section>
+  <section id="grid" class="grid"></section>
 </main>
 <footer style="padding:34px 18px;text-align:center;color:#6d7180">
   <div style="display:flex;justify-content:center;gap:18px;flex-wrap:wrap">
@@ -127,7 +126,7 @@ function render(){
   const q=document.getElementById('search').value.toLowerCase();
   const cat=document.getElementById('category').value;
   const list=products.filter(p=>(!cat||p.category===cat)&&(`${p.name} ${p.description}`.toLowerCase().includes(q)));
-  const cards=items=>items.map(p=>`
+  document.getElementById('grid').innerHTML=list.map(p=>`
     <article class="card">
       <div class="media">${p.image_url?`<img src="${p.image_url}" alt="${p.name}">`:p.emoji}</div>
       <div class="body">
@@ -146,15 +145,9 @@ function render(){
             <select id="add-name-${p.id}" onchange="toggleName(${p.id})"><option value="no">No</option><option value="yes">Yes</option></select>
           </div>
           <div class="field name-wrap" id="name-wrap-${p.id}"><label>Name exactly as desired</label><input id="name-${p.id}" maxlength="30"></div>`:''}
-        <button class="add" ${p.ordering_available?'':'disabled aria-disabled="true" style="opacity:.55;cursor:not-allowed"'} onclick="addToCart(${p.id})">${p.ordering_available?'Add to Cart':'Ordering Closed'}</button>
+        <button class="add" onclick="addToCart(${p.id})">Add to Cart</button>
       </div>
     </article>`).join('');
-  document.getElementById('everyday-grid').innerHTML=cards(list.filter(p=>p.shop_type==='everyday'));
-  document.getElementById('spirit-grid').innerHTML=cards(list.filter(p=>p.shop_type==='spirit'));
-  const open=String(settings.spirit_wear_open)==='1';
-  const status=document.getElementById('spirit-status');
-  status.textContent=open?'Ordering Open':'Ordering Closed';
-  status.style.color=open?'#168069':'#a13a50';
 }
 
 function toggleDescription(id,button){
@@ -173,7 +166,6 @@ function toggleName(id){
 
 function addToCart(id){
   const p=products.find(x=>x.id===id);
-  if(!p||!p.ordering_available){alert('This shop is not accepting orders right now.');return;}
   const addName=p.allow_name&&document.getElementById(`add-name-${id}`).value==='yes';
   const requestedName=addName?document.getElementById(`name-${id}`).value.trim():'';
   if(addName&&!requestedName){alert('Please enter the name you want added.');return}
