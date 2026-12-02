@@ -102,3 +102,71 @@ jobs:
           assert b'Choose a Stage Starz shop' in html.data
           print('Actual Railway entrypoint boot and storefront smoke test passed.')
           PY
+
+      - name: Simulate real merchandise capture and confirm owner switch against isolated PostgreSQL
+        env:
+          DATABASE_URL: postgresql://testuser:testpassword@127.0.0.1:5432/stage_starz_test
+          SECRET_KEY: test-only-not-production
+          ADMIN_USERNAME: smoke-test
+          ADMIN_PASSWORD: smoke-test-only
+          PAYPAL_LIVE_READY: '1'
+          PAYPAL_LIVE_CLIENT_ID: fake-test-client
+          PAYPAL_LIVE_CLIENT_SECRET: fake-test-secret
+          PAYPAL_LIVE_WEBHOOK_ID: fake-test-hook
+        run: |
+          python - <<'PY'
+          from seo_launch import app
+          from database import get_db
+          import store_venmo_checkout as checkout
+          from unittest.mock import patch
+          from secrets import token_hex
+          db=get_db()
+          for key,value in [('allow_live_venmo','0'),('spirit_wear_open','0'),('sales_tax_rate','0'),('allow_customer_shipping','0')]:
+              db.execute('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,value))
+          def product(shop):
+              return db.execute("""INSERT INTO products(name,category,description,price,fulfillment_fee,sizes,colors,show_color,allow_name,active,shop_type)
+                VALUES ('CI product','CI','Test only',12,2,'M','Default',0,0,1,?) RETURNING id""",(shop,)).fetchone()['id']
+          everyday=product('everyday')
+          spirit=product('spirit')
+          db.commit()
+          db.close()
+          client=app.test_client()
+          assert b'id="liveVenmo"' not in client.get('/store').data
+          db=get_db()
+          db.execute("UPDATE settings SET value='1' WHERE key='allow_live_venmo'")
+          db.commit()
+          db.close()
+          page=client.get('/store')
+          assert page.status_code==200 and b'id="liveVenmo"' in page.data and b'Choose a Stage Starz shop' in page.data
+          with client.session_transaction() as session:
+              key=session['store_venmo_buyer']
+          headers={'X-Store-CSRF':key}
+          def payload(pid):
+              return {'checkout_id':token_hex(16),'displayed_total':'14.00','customer':{'name':'CI Test','email':'test@example.invalid','fulfillment_method':'Studio Pickup'},'items':[{'id':pid,'size':'M','color':'','requestedName':'','quantity':1}]}
+          with patch.object(checkout,'token',return_value='fake'), patch.object(checkout,'api') as api:
+              closed=client.post('/api/store/venmo/create',json=payload(spirit),headers=headers)
+              assert closed.status_code==400,closed.get_json()
+              api.assert_not_called()
+              order=payload(everyday)
+              wrong=dict(order,displayed_total='1.00')
+              assert client.post('/api/store/venmo/create',json=wrong,headers=headers).status_code==409
+              api.assert_not_called()
+              api.return_value={'id':'CI-PAYPAL-ORDER'}
+              created=client.post('/api/store/venmo/create',json=order,headers=headers)
+              assert created.status_code==200,created.get_json()
+              completed={'id':'CI-PAYPAL-ORDER','status':'COMPLETED','payment_source':{'venmo':{}},'purchase_units':[{'reference_id':order['checkout_id'],'payments':{'captures':[{'id':'CI-CAPTURE','status':'COMPLETED','amount':{'currency_code':'USD','value':'14.00'}}]}}]}
+              api.side_effect=[{'status':'APPROVED'},{},completed,completed]
+              paid=client.post('/api/store/venmo/capture',json={'orderId':'CI-PAYPAL-ORDER'},headers=headers)
+              assert paid.status_code==200,paid.get_json()
+              repeat=client.post('/api/store/venmo/capture',json={'orderId':'CI-PAYPAL-ORDER'},headers=headers)
+              assert repeat.status_code==200,repeat.get_json()
+              assert paid.get_json()['order_number']==repeat.get_json()['order_number']
+          db=get_db()
+          assert db.execute("SELECT COUNT(*) AS n FROM orders WHERE payment_method='Venmo Online'").fetchone()['n']==1
+          assert db.execute("SELECT status FROM store_venmo_live_payments WHERE paypal_order_id='CI-PAYPAL-ORDER'").fetchone()['status']=='Paid'
+          db.execute("UPDATE settings SET value='0' WHERE key='allow_live_venmo'")
+          db.commit()
+          db.close()
+          assert b'id="liveVenmo"' not in client.get('/store').data
+          print('Public switch, closed shop, server price, verified payment, and repeat-capture checks passed.')
+          PY
