@@ -43,10 +43,10 @@ class DatabaseConnection:
         return self.connection.execute(self._sql(statement), tuple(parameters))
 
     def executemany(self, statement: str, parameter_rows):
-        return self.connection.executemany(
-            self._sql(statement),
-            parameter_rows,
-        )
+        if self.backend == "postgresql":
+            with self.connection.cursor() as cursor:
+                return cursor.executemany(self._sql(statement), parameter_rows)
+        return self.connection.executemany(self._sql(statement), parameter_rows)
 
     def commit(self) -> None:
         self.connection.commit()
