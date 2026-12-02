@@ -8632,6 +8632,7 @@ def store_manager():
         products=rows_to_products(rows),
         settings=get_settings(),
         payment_settings_csrf=session["store_payment_settings_csrf"],
+        live_payment_ready=venmo_configured(),
     )
 
 
@@ -8744,7 +8745,7 @@ def save_store_payment_settings():
     finally:
         connection.close()
     log_activity("Store payment preference updated", "Online Venmo requested " + ("on" if enabled == "1" else "off"))
-    flash("Payment preference saved. Live checkout is not activated yet.", "success")
+    flash("Payment preference saved." if venmo_configured() else "Payment preference saved. Live checkout is not activated yet.", "success")
     return redirect(url_for("store_manager"))
 
 
