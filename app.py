@@ -62,6 +62,7 @@ app.register_blueprint(venmo_sandbox_blueprint)
 from store_venmo_preview import checkout as store_venmo_preview_blueprint
 app.register_blueprint(store_venmo_preview_blueprint)
 from store_venmo_live import live as store_venmo_live_blueprint
+import store_venmo_live_test  # register private routes before blueprint
 app.register_blueprint(store_venmo_live_blueprint)
 app.secret_key = SECRET_KEY
 app.config.update(

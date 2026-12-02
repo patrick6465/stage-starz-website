@@ -213,6 +213,19 @@ def webhook():
         finally:
             connection.close()
         if not row:
+            from store_venmo_live_test import setup, find, persist_capture
+            db = get_db()
+            try:
+                setup(db)
+                test = find(db)
+                known = bool(test and test["paypal_order_id"] == order_id)
+            finally:
+                db.close()
+            if known:
+                result = api("/v2/checkout/orders/"+order_id,token=access)
+                if not valid_id(event.get("id")) or not valid_id(resource.get("id")):
+                    return jsonify(error="Invalid event reference."),400
+                persist_capture(order_id,result,event.get("id"),resource.get("id"))
             return jsonify(received=True)
         result = api("/v2/checkout/orders/"+order_id,token=access)
         record = reconcile(order_id,result)
