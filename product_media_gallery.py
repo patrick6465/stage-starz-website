@@ -430,7 +430,7 @@ def register_product_media_gallery(
         # the product hidden until the owner can attach the intended photo.
         if primary_error and product_id_value:
             image_url = existing_image_url
-        hidden_draft = bool(primary_error and not product_id_value)
+        hidden_draft = bool(primary_error and not image_url)
 
         values = (
             form.get("name", "").strip(),
@@ -547,7 +547,7 @@ def register_product_media_gallery(
             except Exception:
                 app.logger.exception("Could not log product media save")
         if hidden_draft:
-            flash(f"Product added as a HIDDEN draft (#{product_id}). " + " ".join(media_errors) + " Open the saved product, attach the main photo, and check Show in store when ready.", "warning")
+            flash(f"Product {action} as a HIDDEN draft (#{product_id}). " + " ".join(media_errors) + " Open the saved product, attach the main photo, and check Show in store when ready.", "warning")
         elif media_errors:
             flash(f"Product {action} (#{product_id}), but " + " ".join(media_errors), "warning")
         else:
