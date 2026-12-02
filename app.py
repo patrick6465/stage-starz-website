@@ -63,7 +63,6 @@ from store_venmo_preview import checkout as store_venmo_preview_blueprint
 app.register_blueprint(store_venmo_preview_blueprint)
 from store_venmo_live import live as store_venmo_live_blueprint, configured as venmo_configured, enabled as venmo_enabled, credentials as venmo_credentials, schema as venmo_payment_schema
 from store_venmo_checkout import buyer as venmo_buyer
-from store_checkout_pricing import shop_kind, shop_available, verify_shop_items, CheckoutError
 import store_venmo_live_test  # register private routes before blueprint
 app.register_blueprint(store_venmo_live_blueprint)
 app.secret_key = SECRET_KEY
@@ -1461,14 +1460,7 @@ def api_products():
         "SELECT * FROM products WHERE active = 1 ORDER BY category, name"
     ).fetchall()
     connection.close()
-    products=rows_to_products(rows)
-    settings=get_settings()
-    for p in products:
-        p.pop("image_data",None)
-        p.pop("image_mime",None)
-        p["shop_type"]=shop_kind(p)
-        p["ordering_available"]=shop_available(p,settings)
-    return jsonify(products)
+    return jsonify(rows_to_products(rows))
 
 
 @app.route("/api/settings")
@@ -3048,11 +3040,6 @@ def create_order():
     if fulfillment not in {"Studio Pickup", "Customer Shipping"}:
         return jsonify({"error": "Invalid fulfillment method."}), 400
     connection = get_db()
-    try:
-        verify_shop_items(connection,items)
-    except CheckoutError as exc:
-        connection.close()
-        return jsonify(error=str(exc)),400
     if fulfillment == "Customer Shipping":
         shipping_setting = connection.execute(
             "SELECT value FROM settings WHERE key=?", ("allow_customer_shipping",)
@@ -8714,17 +8701,10 @@ def save_product():
         image_url, form.get("emoji", "⭐").strip() or "⭐",
     )
     connection = get_db()
-    selected_shop=form.get("shop_type","").strip()
-    if selected_shop not in {"","spirit","everyday"}:
-        connection.close()
-        flash("Select a valid shop.","error")
-        return redirect(url_for("store_manager"))
     if product_id:
         connection.execute("""UPDATE products SET name=?, category=?, description=?, price=?, sale_price=?, fulfillment_fee=?, stock=?, sizes=?, colors=?, show_color=?, allow_name=?, active=?, image_url=?, emoji=? WHERE id=?""", values + (int(product_id),))
-        if selected_shop:
-            connection.execute("UPDATE products SET shop_type=? WHERE id=?",(selected_shop,int(product_id)))
     else:
-        connection.execute("""INSERT INTO products (name, category, description, price, sale_price, fulfillment_fee, stock, sizes, colors, show_color, allow_name, active, image_url, emoji,shop_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", values+(selected_shop or "spirit",))
+        connection.execute("""INSERT INTO products (name, category, description, price, sale_price, fulfillment_fee, stock, sizes, colors, show_color, allow_name, active, image_url, emoji) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", values)
     connection.commit(); connection.close()
     if existing_image_url and existing_image_url != image_url:
         connection = get_db(); remaining = connection.execute("SELECT COUNT(*) AS count FROM products WHERE image_url = ?", (existing_image_url,)).fetchone()["count"]; connection.close()
@@ -8743,25 +8723,6 @@ def delete_product(product_id: int):
     connection.commit()
     connection.close()
     log_activity("Product deleted", product["name"] if product else f"Product #{product_id}")
-    return redirect(url_for("store_manager"))
-
-
-@app.route("/admin/store/shop-availability", methods=["POST"])
-@permission_required("store")
-def save_shop_availability():
-    if session.get("admin_role")!="owner":
-        abort(403)
-    expected=session.get("store_payment_settings_csrf","")
-    if not expected or not secrets.compare_digest(expected,request.form.get("csrf","")):
-        abort(403)
-    value="1" if request.form.get("spirit_wear_open")=="on" else "0"
-    connection=get_db()
-    try:
-        connection.execute("INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",("spirit_wear_open",value))
-        connection.commit()
-    finally:
-        connection.close()
-    flash("Shop availability saved.","success")
     return redirect(url_for("store_manager"))
 
 
