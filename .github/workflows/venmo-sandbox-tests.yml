@@ -14,9 +14,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m py_compile app.py store_checkout_pricing.py store_venmo_preview.py venmo_sandbox.py store_venmo_live.py store_venmo_live_test.py
+      - run: python -m py_compile app.py store_checkout_pricing.py store_venmo_preview.py venmo_sandbox.py store_venmo_live.py store_venmo_live_test.py store_venmo_checkout.py
       - run: pip install Flask Jinja2
-      - run: python -m unittest -v test_store_checkout_pricing test_store_venmo_live
+      - run: python -m unittest -v test_store_checkout_pricing test_store_venmo_live test_store_venmo_checkout
       - run: |
           python - <<'PY'
           from jinja2 import Environment, FileSystemLoader
@@ -28,4 +28,40 @@ jobs:
               assert ('www.sandbox.paypal.com/web-sdk' in html) == preview
               assert ('onclick="submitOrder()"' in html) != preview
           print('Both storefront variants rendered.')
+          PY
+
+      - run: |
+          python - <<'PY'
+          from jinja2 import Environment, FileSystemLoader
+          env = Environment(loader=FileSystemLoader('templates'), autoescape=True)
+          order = dict(id=1, order_number='SS-TEST', customer_name='Test',
+              customer_email='test@example.com', payment_method='Venmo Online',
+              fulfillment_method='Studio Pickup', status='New', total=1,
+              verified_payment_status='Paid', verified_capture_id='CAPTURE123',
+              verified_payment_amount='1.00')
+          detail = env.get_template('order_detail.html').render(order=order, items=[])
+          assert 'CAPTURE123' in detail and 'Verified capture' in detail
+          listing = env.get_template('orders.html').render(orders=[order],
+              summary=dict(total_orders=1, new_orders=1, processing_orders=0, revenue=1))
+          assert 'Payment verified' in listing
+          order.update(payment_method='Cash', verified_payment_status=None,
+              verified_capture_id=None, verified_payment_amount=None)
+          detail = env.get_template('order_detail.html').render(order=order,items=[])
+          assert 'No online payment verification recorded' in detail
+          assert 'CAPTURE123' not in detail
+          print('Payment status display checks passed.')
+          PY
+
+      - run: |
+          python - <<'PY'
+          from jinja2 import Environment, FileSystemLoader
+          env=Environment(loader=FileSystemLoader('templates'))
+          template=env.get_template('store.html')
+          for ready,enabled in [(False,False),(True,False),(True,True)]:
+              html=template.render(live_ready=ready,live_venmo=enabled,live_client_id='TEST',live_csrf='TEST')
+              assert ('id="liveVenmo"' in html)==enabled
+              assert ('value="Venmo Online"' in html)==enabled
+              assert ('www.paypal.com/web-sdk/v6/core' in html)==enabled
+              assert ('Pay at Studio' in html)==ready
+          print('Live checkout gate variants passed.')
           PY

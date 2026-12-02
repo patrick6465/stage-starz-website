@@ -97,11 +97,11 @@
 <section class="checkout-card"><h2>Complete Your Order</h2><p>Your order will be saved in the Stage Starz system.</p>
 <div class="checkout-grid">
 <div><label>Name</label><input id="customerName"></div><div><label>Email</label><input id="customerEmail" type="email"></div>
-<div><label>Phone</label><input id="customerPhone"></div><div><label>Payment method</label><select id="paymentMethod"><option>Venmo</option><option>Cash</option></select></div>
+<div><label>Phone</label><input id="customerPhone"></div><div><label>Payment method</label><select id="paymentMethod">{% if live_ready %}<option value="Cash">Pay at Studio</option>{% if live_venmo %}<option value="Venmo Online" disabled>Venmo Online</option>{% endif %}{% else %}<option>Venmo</option><option>Cash</option>{% endif %}</select></div>
 <div><label>Fulfillment</label><select id="fulfillmentMethod"><option>Studio Pickup</option></select></div>
 <div class="full"><label>Order notes</label><textarea id="orderNotes" rows="3"></textarea></div>
-</div><div class="checkout-actions"><button class="cancel-checkout" onclick="closeCheckout()">Cancel</button>{% if venmo_preview %}<venmo-button id="previewVenmo" type="pay" hidden></venmo-button>{% else %}<button class="place-order" onclick="submitOrder()">Place Order</button>{% endif %}</div>
-{% if venmo_preview %}<p id="previewStatus" role="status">Checking Venmo sandbox availability…</p>{% endif %}</section></div>
+</div><div class="checkout-actions"><button class="cancel-checkout" onclick="closeCheckout()">Cancel</button>{% if venmo_preview %}<venmo-button id="previewVenmo" type="pay" hidden></venmo-button>{% else %}<button id="manualOrder" class="place-order" onclick="submitOrder()">Place Order</button>{% if live_venmo %}<venmo-button id="liveVenmo" type="pay" hidden style="max-width:280px"></venmo-button>{% endif %}{% endif %}</div>
+{% if venmo_preview %}<p id="previewStatus" role="status">Checking Venmo sandbox availability…</p>{% endif %}{% if live_venmo %}<p id="liveStatus" role="status">Checking Venmo availability…</p>{% endif %}</section></div>
 
 <script>
 let products=[], settings={}, cart=[];
@@ -192,7 +192,7 @@ function renderCart(){
   const subtotal=cart.reduce((s,x)=>s+x.price,0);
   const nameFees=cart.reduce((s,x)=>s+x.nameFee,0);
   const fulfillment=cart.reduce((s,x)=>s+x.fulfillmentFee,0);
-  const tax=subtotal*Number(settings.sales_tax_rate||0);
+  const tax=Math.round((subtotal*Number(settings.sales_tax_rate||0)+Number.EPSILON)*100)/100;
   const total=subtotal+nameFees+fulfillment+tax;
   document.getElementById('subtotal').textContent=money(subtotal);
   document.getElementById('nameFees').textContent=money(nameFees);
@@ -206,10 +206,10 @@ function toggleCart(force){
   d.classList.toggle('open',force===undefined?!d.classList.contains('open'):force);
 }
 
-function cartTotals(){const subtotal=cart.reduce((s,x)=>s+x.price,0);const nameFees=cart.reduce((s,x)=>s+x.nameFee,0);const fulfillment=cart.reduce((s,x)=>s+x.fulfillmentFee,0);const tax=subtotal*Number(settings.sales_tax_rate||0);return{subtotal,nameFees,fulfillment,tax,shippingFee:0,total:subtotal+nameFees+fulfillment+tax}}
+function cartTotals(){const subtotal=cart.reduce((s,x)=>s+x.price,0);const nameFees=cart.reduce((s,x)=>s+x.nameFee,0);const fulfillment=cart.reduce((s,x)=>s+x.fulfillmentFee,0);const tax=Math.round((subtotal*Number(settings.sales_tax_rate||0)+Number.EPSILON)*100)/100;return{subtotal,nameFees,fulfillment,tax,shippingFee:0,total:subtotal+nameFees+fulfillment+tax}}
 function openCheckout(){if(!cart.length){alert('Your cart is empty.');return}document.getElementById('checkoutModal').classList.add('open')}
-function closeCheckout(){document.getElementById('checkoutModal').classList.remove('open')}
-async function submitOrder(){ {% if venmo_preview %} return; {% endif %} const name=document.getElementById('customerName').value.trim();const email=document.getElementById('customerEmail').value.trim();if(!name||!email){alert('Please enter your name and email.');return}const t=cartTotals();const response=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer:{name,email,phone:document.getElementById('customerPhone').value.trim(),payment_method:document.getElementById('paymentMethod').value,fulfillment_method:document.getElementById('fulfillmentMethod').value,notes:document.getElementById('orderNotes').value.trim()},items:cart,totals:{subtotal:t.subtotal,name_fees:t.nameFees,fulfillment_fees:t.fulfillment,shipping_fee:t.shippingFee,tax:t.tax,total:t.total}})});const result=await response.json();if(!response.ok){alert(result.error||'Order failed.');return}const instructions=document.getElementById('paymentMethod').value==='Venmo'?`Send ${money(t.total)} to ${settings.venmo_username}. Include ${result.order_number} in the note.`:`Pay ${money(t.total)} in cash at Stage Starz. Reference ${result.order_number}.`;alert(`Order ${result.order_number} submitted.\n\n${instructions}`);cart=[];renderCart();closeCheckout();toggleCart(false)}
+function closeCheckout(){ {% if live_venmo %} if(liveCheckoutBusy)return; {% endif %} document.getElementById('checkoutModal').classList.remove('open')}
+async function submitOrder(){ {% if venmo_preview %} return; {% endif %} {% if live_venmo %} if(document.getElementById('paymentMethod').value==='Venmo Online'||liveCheckoutBusy)return; {% endif %} const name=document.getElementById('customerName').value.trim();const email=document.getElementById('customerEmail').value.trim();if(!name||!email){alert('Please enter your name and email.');return}const t=cartTotals();const response=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer:{name,email,phone:document.getElementById('customerPhone').value.trim(),payment_method:document.getElementById('paymentMethod').value,fulfillment_method:document.getElementById('fulfillmentMethod').value,notes:document.getElementById('orderNotes').value.trim()},items:cart,totals:{subtotal:t.subtotal,name_fees:t.nameFees,fulfillment_fees:t.fulfillment,shipping_fee:t.shippingFee,tax:t.tax,total:t.total}})});const result=await response.json();if(!response.ok){alert(result.error||'Order failed.');return}const instructions=document.getElementById('paymentMethod').value==='Venmo'?`Send ${money(t.total)} to ${settings.venmo_username}. Include ${result.order_number} in the note.`:`Pay ${money(t.total)} in cash at Stage Starz. Reference ${result.order_number}.`;alert(`Order ${result.order_number} submitted.\n\n${instructions}`);cart=[];renderCart();closeCheckout();toggleCart(false)}
 
 document.getElementById('search').addEventListener('input',render);
 document.getElementById('category').addEventListener('change',render);
@@ -264,6 +264,57 @@ async function initPreview(){
 }
 </script>
 <script async src="https://www.sandbox.paypal.com/web-sdk/v6/core" onload="initPreview()" onerror="document.getElementById('previewStatus').textContent='Unable to load sandbox SDK.'"></script>
+{% endif %}
+{% if live_venmo %}
+<style>#liveVenmo[hidden],#manualOrder[hidden]{display:none!important}</style>
+<script>
+let liveCheckoutBusy=false, liveEligible=false, liveApproved=false;
+const liveButton=document.getElementById("liveVenmo"), liveStatus=document.getElementById("liveStatus"),
+ liveMethod=document.getElementById("paymentMethod"), liveFulfillment=document.getElementById("fulfillmentMethod"),
+ manualButton=document.getElementById("manualOrder");
+function updateLive(){
+ const pickup=liveFulfillment.value==="Studio Pickup";
+ liveMethod.options[1].disabled=!liveEligible||!pickup;
+ if(!pickup&&liveMethod.value==="Venmo Online")liveMethod.value="Cash";
+ const selected=liveMethod.value==="Venmo Online";
+ manualButton.hidden=selected;
+ manualButton.disabled=liveCheckoutBusy;
+ liveButton.hidden=!selected||!liveEligible||liveCheckoutBusy;
+}
+liveMethod.addEventListener("change",updateLive);
+liveFulfillment.addEventListener("change",updateLive);
+async function livePost(path,body){
+ const response=await fetch("/api/store/venmo/"+path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Store-CSRF":{{ live_csrf|tojson }}},body:JSON.stringify(body)});
+ const result=await response.json();if(!response.ok)throw Error(result.error||"Payment request failed.");return result;
+}
+function livePayload(){
+ return {checkout_id:crypto.randomUUID().replaceAll("-",""),displayed_total:cartTotals().total.toFixed(2),
+ customer:{name:document.getElementById("customerName").value.trim(),email:document.getElementById("customerEmail").value.trim(),phone:document.getElementById("customerPhone").value.trim(),fulfillment_method:liveFulfillment.value,notes:document.getElementById("orderNotes").value.trim()},
+ items:cart.map(x=>({id:x.id,size:x.size,color:x.color,requestedName:x.requestedName,quantity:x.quantity||1}))};
+}
+async function initLive(){
+ try{
+ const sdk=await window.paypal.createInstance({clientId:{{ live_client_id|tojson }},components:["venmo-payments"],pageType:"checkout"});
+ const methods=await sdk.findEligibleMethods({currencyCode:"USD"});
+ if(!methods.isEligible("venmo")){liveStatus.textContent="Online Venmo is unavailable in this browser. You can pay at the studio.";return;}
+ const payment=sdk.createVenmoOneTimePaymentSession({
+ async onApprove(data){liveApproved=true;liveStatus.textContent="Verifying your payment. Please do not close or pay again.";
+ try{const r=await livePost("capture",{orderId:data.orderId});alert("Payment verified. Order "+r.order_number+" — $"+r.amount+". Save this order number.");cart=[];renderCart();liveCheckoutBusy=false;liveApproved=false;closeCheckout();toggleCart(false);updateLive();liveStatus.textContent="Payment verified.";}
+ catch(e){liveStatus.textContent=e.message+" Reference: "+data.orderId;}},
+ onCancel(){if(!liveApproved){liveCheckoutBusy=false;updateLive();liveStatus.textContent="Checkout canceled. No capture requested."}},
+ onError(){liveStatus.textContent="Payment status uncertain. Check your Venmo activity and contact the studio before submitting again.";}
+ });
+ liveEligible=true;updateLive();liveStatus.textContent="Online Venmo is available for studio pickup.";
+ liveButton.addEventListener("click",()=>{
+ if(liveCheckoutBusy||liveApproved||liveMethod.value!=="Venmo Online")return;
+ const payload=livePayload();if(!payload.customer.name||!payload.customer.email||!payload.items.length){liveStatus.textContent="Please enter your name, email and add merchandise.";return;}
+ liveCheckoutBusy=true;liveStatus.textContent="Opening Venmo…";
+ payment.start({presentationMode:"auto"},livePost("create",payload).then(r=>({orderId:r.id}))).catch(e=>{liveStatus.textContent=e.message||"Unable to open checkout. Contact the studio before retrying.";});
+ });
+ }catch(e){liveStatus.textContent="Unable to initialize Venmo. Pay at the studio instead.";}
+}
+</script>
+<script async src="https://www.paypal.com/web-sdk/v6/core" onload="initLive()" onerror="document.getElementById('liveStatus').textContent='Unable to load Venmo. Pay at the studio instead.'"></script>
 {% endif %}
 </body>
 </html>
