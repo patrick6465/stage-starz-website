@@ -118,6 +118,7 @@ body .size-picker .size-picker-title,body .size-picker .size-help,body .size-pic
         <div><label>Fallback emoji</label><input name="emoji" value="⭐"></div>
         <div class="check"><input name="show_color" type="checkbox" checked><label>Offer color selection</label></div>
         <div class="check"><input name="allow_name" type="checkbox"><label>Offer Add-a-Name option</label></div>
+        <div class="check"><input name="require_name" type="checkbox"><label>Require Add-a-Name (mandatory)</label></div>
         <div class="check"><input name="active" type="checkbox" checked><label>Show in store</label></div>
       </div>
       <div class="actions"><button class="primary">Add Product</button></div>
@@ -146,6 +147,7 @@ body .size-picker .size-picker-title,body .size-picker .size-help,body .size-pic
         <div><label>Fallback emoji</label><input name="emoji" value="{{ p.emoji }}"></div>
         <div class="check"><input name="show_color" type="checkbox" {% if p.show_color %}checked{% endif %}><label>Offer color selection</label></div>
         <div class="check"><input name="allow_name" type="checkbox" {% if p.allow_name %}checked{% endif %}><label>Offer Add-a-Name option</label></div>
+        <div class="check"><input name="require_name" type="checkbox" {% if p.require_name %}checked{% endif %}><label>Require Add-a-Name (mandatory)</label></div>
         <div class="check"><input name="active" type="checkbox" {% if p.active %}checked{% endif %}><label>Show in store</label></div>
       </div>
       <div class="actions"><button class="primary">Save Product</button></div>
@@ -158,6 +160,11 @@ body .size-picker .size-picker-title,body .size-picker .size-help,body .size-pic
 </div>
 <script>
 (function(){
+  document.querySelectorAll('input[name="require_name"]').forEach(function(required){
+    const offer=required.form.querySelector('input[name="allow_name"]');
+    required.addEventListener('change',function(){if(required.checked)offer.checked=true;});
+    offer.addEventListener('change',function(){if(!offer.checked)required.checked=false;});
+  });
   const clean=value=>(value||'').trim().replace(/\s+/g,' ');
   function syncPicker(picker,ensureSize){
     const values=[];
