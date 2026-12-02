@@ -231,7 +231,7 @@ async function previewPost(path,body){
  return result;
 }
 function previewPayload(){
- return {customer:{name:document.getElementById("customerName").value.trim(),email:document.getElementById("customerEmail").value.trim(),phone:document.getElementById("customerPhone").value.trim(),fulfillment_method:"Studio Pickup",notes:document.getElementById("orderNotes").value.trim()},items:cart.map(x=>({id:x.id,size:x.size,color:x.color,requestedName:x.requestedName,quantity:x.quantity||1}))};
+ return {displayed_total:cartTotals().total.toFixed(2),customer:{name:document.getElementById("customerName").value.trim(),email:document.getElementById("customerEmail").value.trim(),phone:document.getElementById("customerPhone").value.trim(),fulfillment_method:"Studio Pickup",notes:document.getElementById("orderNotes").value.trim()},items:cart.map(x=>({id:x.id,size:x.size,color:x.color,requestedName:x.requestedName,quantity:x.quantity||1}))};
 }
 async function initPreview(){
  try{
