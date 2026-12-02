@@ -412,6 +412,7 @@ def register_product_media_gallery(
         existing_image_url = form.get("existing_image_url", "").strip()
         image_url = "" if form.get("remove_image") == "on" else existing_image_url
         new_primary = ""
+        primary_error = ""
 
         try:
             uploaded_primary = request.files.get("product_image")
@@ -420,8 +421,16 @@ def register_product_media_gallery(
                 if new_primary:
                     image_url = new_primary
         except ValueError as error:
-            flash(str(error), "error")
-            return redirect(url_for("store_manager"))
+            primary_error = str(error)
+        except Exception:
+            app.logger.exception("Main product photo upload failed")
+            primary_error = "The main photo could not be stored. Please try uploading it again."
+
+        # A rejected first photo must not discard the entire new listing. Keep
+        # the product hidden until the owner can attach the intended photo.
+        if primary_error and product_id_value:
+            image_url = existing_image_url
+        hidden_draft = bool(primary_error and not product_id_value)
 
         values = (
             form.get("name", "").strip(),
@@ -436,13 +445,14 @@ def register_product_media_gallery(
             1 if form.get("show_color") == "on" else 0,
             1 if form.get("allow_name") == "on" or form.get("require_name") == "on" else 0,
             1 if form.get("require_name") == "on" else 0,
-            1 if form.get("active") == "on" else 0,
+            1 if form.get("active") == "on" and not hidden_draft else 0,
             image_url,
             form.get("emoji", "⭐").strip() or "⭐",
         )
 
-        connection = get_db()
+        connection = None
         try:
+            connection = get_db()
             if product_id_value:
                 product_id = int(product_id_value)
                 connection.execute(
@@ -456,18 +466,25 @@ def register_product_media_gallery(
                 cursor = connection.execute(sql, values)
                 product_id = int(cursor.fetchone()["id"]) if connection.backend == "postgresql" else int(cursor.lastrowid)
             connection.commit()
-        except Exception:
-            connection.rollback()
-            connection.close()
+        except Exception as error:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                finally:
+                    connection.close()
             if new_primary:
                 try: delete_image(new_primary)
                 except Exception: pass
             app.logger.exception("Product save failed while product media gallery was enabled")
-            flash("The product could not be saved. Please try again.", "error")
+            code = getattr(error, "sqlstate", None)
+            detail = f" (database code {code})" if code and str(code).isalnum() else ""
+            flash("PRODUCT NOT SAVED: The database rejected the product" + detail + ". Your entry can be recovered from the new product form on this browser.", "error")
             return redirect(url_for("store_manager"))
         connection.close()
 
         media_errors: list[str] = []
+        if primary_error:
+            media_errors.append("Main photo: " + primary_error)
         for slot, label, upload_field, remove_field in PHOTO_SLOTS:
             old = (_media_for_product(product_id).get(slot) or {}).get("url", "")
             upload = request.files.get(upload_field)
@@ -529,10 +546,12 @@ def register_product_media_gallery(
                 log_activity(f"Product {action}", values[0])
             except Exception:
                 app.logger.exception("Could not log product media save")
-        if media_errors:
-            flash(f"Product {action}, but " + " ".join(media_errors), "error")
+        if hidden_draft:
+            flash(f"Product added as a HIDDEN draft (#{product_id}). " + " ".join(media_errors) + " Open the saved product, attach the main photo, and check Show in store when ready.", "warning")
+        elif media_errors:
+            flash(f"Product {action} (#{product_id}), but " + " ".join(media_errors), "warning")
         else:
-            flash(f"Product {action}.", "success")
+            flash(f"Product {action} successfully (#{product_id}).", "success")
         return redirect(url_for("store_manager"))
 
     if "save_product" in app.view_functions:
