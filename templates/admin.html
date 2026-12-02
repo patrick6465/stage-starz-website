@@ -78,6 +78,17 @@ body .size-picker .size-picker-title,body .size-picker .size-help,body .size-pic
     </form>
   </section>
 
+  <section class="card">
+    <h2>Online Payment Settings</h2>
+    <form method="post" action="{{ url_for('save_store_payment_settings') }}">
+      <input type="hidden" name="csrf" value="{{ payment_settings_csrf }}">
+      <div class="check"><input type="checkbox" id="allow_live_venmo" name="allow_live_venmo" {% if settings.allow_live_venmo == '1' %}checked{% endif %}><label for="allow_live_venmo">Allow live online Venmo payments</label></div>
+      <p class="small">Off: customers place orders and pay at the studio. On: online Venmo can be offered once live processing is configured and verified. Studio payment remains available.</p>
+      <p class="small"><strong>Current status:</strong> Live payment processing is not activated yet. This preference does not initiate or authorize any charges.</p>
+      <div class="actions"><button class="primary">Save Payment Settings</button></div>
+    </form>
+  </section>
+
   <section class="card" id="new-product">
     <h2>Add New Product</h2>
     <p class="small">Check the sizes you want to offer. Colors can still be entered with commas. Uncheck “Offer color selection” for pre-designed products that do not need a customer color choice.</p>
