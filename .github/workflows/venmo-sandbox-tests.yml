@@ -29,3 +29,25 @@ jobs:
               assert ('onclick="submitOrder()"' in html) != preview
           print('Both storefront variants rendered.')
           PY
+
+      - run: |
+          python - <<'PY'
+          from jinja2 import Environment, FileSystemLoader
+          env = Environment(loader=FileSystemLoader('templates'), autoescape=True)
+          order = dict(id=1, order_number='SS-TEST', customer_name='Test',
+              customer_email='test@example.com', payment_method='Venmo Online',
+              fulfillment_method='Studio Pickup', status='New', total=1,
+              verified_payment_status='Paid', verified_capture_id='CAPTURE123',
+              verified_payment_amount='1.00')
+          detail = env.get_template('order_detail.html').render(order=order, items=[])
+          assert 'CAPTURE123' in detail and 'Verified capture' in detail
+          listing = env.get_template('orders.html').render(orders=[order],
+              summary=dict(total_orders=1, new_orders=1, processing_orders=0, revenue=1))
+          assert 'Payment verified' in listing
+          order.update(payment_method='Cash', verified_payment_status=None,
+              verified_capture_id=None, verified_payment_amount=None)
+          detail = env.get_template('order_detail.html').render(order=order,items=[])
+          assert 'No online payment verification recorded' in detail
+          assert 'CAPTURE123' not in detail
+          print('Payment status display checks passed.')
+          PY
