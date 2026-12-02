@@ -227,3 +227,32 @@ def webhook():
     except Exception:
         current_app.logger.exception("Live Venmo webhook requires retry")
         return jsonify(error="Unable to verify or record event."),503
+
+
+@live.get("/admin/store/venmo-connection")
+def connection_check():
+    from flask import session, abort, render_template_string
+    if not session.get("admin_logged_in") or session.get("admin_role") != "owner":
+        abort(403)
+    checks = []
+    webhook_id = os.getenv("PAYPAL_LIVE_WEBHOOK_ID","")
+    checks.append(("Live credentials configured", bool(all(credentials()))))
+    checks.append(("Webhook ID configured", valid_id(webhook_id)))
+    if all(ok for _,ok in checks):
+        try:
+            access = token()
+            checks.append(("PayPal live authentication", True))
+            hook = api("/v1/notifications/webhooks/"+webhook_id,token=access)
+            checks.append(("Webhook matches Stage Starz endpoint", hook.get("id")==webhook_id and hook.get("url")=="https://www.stagestarzdance.com/api/paypal/live/webhook"))
+            checks.append(("Completed payment event subscribed", any(e.get("name")=="PAYMENT.CAPTURE.COMPLETED" for e in hook.get("event_types",[]))))
+        except Exception:
+            checks.append(("PayPal connection or webhook lookup failed", False))
+    response = current_app.make_response(render_template_string("""
+    <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Venmo Connection Check</title>
+    <style>body{font:16px system-ui;background:#17102a;color:white;padding:24px}main{max-width:640px;margin:auto}a{color:#75e1e0}li{padding:10px}.ok{color:#a8f0c3}.bad{color:#ffcc94}</style></head>
+    <body><main><a href="/admin/store">Return to Store Manager</a><h1>Live Venmo connection check</h1><p>Read-only checks. No orders or payments are created.</p>
+    <ul>{% for label,ok in checks %}<li class="{{ 'ok' if ok else 'bad' }}">{{ 'PASS' if ok else 'CHECK' }} — {{ label }}</li>{% endfor %}</ul>
+    <p>These checks do not verify actual webhook delivery or live buyer eligibility. Live checkout remains unavailable.</p></main></body></html>
+    """,checks=checks))
+    response.headers["Cache-Control"] = "no-store"
+    return response
