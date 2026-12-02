@@ -54,6 +54,12 @@ def shop_available(product, settings):
     return kind=="everyday" or (kind=="spirit" and str(settings.get("spirit_wear_open","0"))=="1")
 
 
+def verify_required_name(product, item):
+    if int(dict(product).get("require_name") or 0):
+        if not field(item, "requestedName", 30):
+            raise CheckoutError("Please enter the name to print on " + str(product["name"]) + ".")
+
+
 def verify_shop_items(connection, items):
     settings={r["key"]:r["value"] for r in connection.execute("SELECT key,value FROM settings").fetchall()}
     for item in items:
@@ -63,6 +69,7 @@ def verify_shop_items(connection, items):
         p=connection.execute("SELECT * FROM products WHERE id=? AND active=1",(product_id,)).fetchone()
         if not p or not shop_available(p,settings):
             raise CheckoutError("A product in your cart is no longer available for ordering. Review your cart.")
+        verify_required_name(p,item)
         if int(dict(p).get("track_variants") or 0):
             raise CheckoutError("This item requires studio payment for inventory verification.")
     return settings
@@ -115,6 +122,7 @@ def quote_cart(connection, payload):
         size = field(item,"size",100,True)
         color = field(item,"color",100)
         requested_name = field(item,"requestedName",30)
+        verify_required_name(p,item)
         if size not in options(p["sizes"]):
             raise CheckoutError("Please select an available size.")
         if p["show_color"]:

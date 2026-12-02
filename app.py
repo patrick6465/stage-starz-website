@@ -161,6 +161,7 @@ def rows_to_products(rows: list[Any]) -> list[dict[str, Any]]:
         item["colors"] = [x.strip() for x in item["colors"].split(",") if x.strip()]
         item["show_color"] = bool(item["show_color"])
         item["allow_name"] = bool(item["allow_name"])
+        item["require_name"] = bool(item.get("require_name", 0))
         item["active"] = bool(item["active"])
         products.append(item)
     return products
@@ -3040,6 +3041,19 @@ def create_order():
     if fulfillment not in {"Studio Pickup", "Customer Shipping"}:
         return jsonify({"error": "Invalid fulfillment method."}), 400
     connection = get_db()
+    # Enforce product-level personalization before recording a studio payment order.
+    from store_checkout_pricing import verify_required_name, CheckoutError
+    try:
+        for item in items:
+            if not isinstance(item, dict) or type(item.get("id")) is not int:
+                raise CheckoutError("Invalid cart item.")
+            product = connection.execute("SELECT * FROM products WHERE id=?", (item["id"],)).fetchone()
+            if not product:
+                raise CheckoutError("A product in your cart is no longer available.")
+            verify_required_name(product, item)
+    except CheckoutError as error:
+        connection.close()
+        return jsonify({"error": str(error)}), 400
     if fulfillment == "Customer Shipping":
         shipping_setting = connection.execute(
             "SELECT value FROM settings WHERE key=?", ("allow_customer_shipping",)
@@ -8696,15 +8710,16 @@ def save_product():
         float(form.get("fulfillment_fee") or 0), int(form.get("stock") or 0),
         form.get("sizes", "One Size").strip(), form.get("colors", "Default").strip(),
         1 if form.get("show_color") == "on" else 0,
-        1 if form.get("allow_name") == "on" else 0,
+        1 if form.get("allow_name") == "on" or form.get("require_name") == "on" else 0,
+        1 if form.get("require_name") == "on" else 0,
         1 if form.get("active") == "on" else 0,
         image_url, form.get("emoji", "⭐").strip() or "⭐",
     )
     connection = get_db()
     if product_id:
-        connection.execute("""UPDATE products SET name=?, category=?, description=?, price=?, sale_price=?, fulfillment_fee=?, stock=?, sizes=?, colors=?, show_color=?, allow_name=?, active=?, image_url=?, emoji=? WHERE id=?""", values + (int(product_id),))
+        connection.execute("""UPDATE products SET name=?, category=?, description=?, price=?, sale_price=?, fulfillment_fee=?, stock=?, sizes=?, colors=?, show_color=?, allow_name=?, require_name=?, active=?, image_url=?, emoji=? WHERE id=?""", values + (int(product_id),))
     else:
-        connection.execute("""INSERT INTO products (name, category, description, price, sale_price, fulfillment_fee, stock, sizes, colors, show_color, allow_name, active, image_url, emoji) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", values)
+        connection.execute("""INSERT INTO products (name, category, description, price, sale_price, fulfillment_fee, stock, sizes, colors, show_color, allow_name, require_name, active, image_url, emoji) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", values)
     connection.commit(); connection.close()
     if existing_image_url and existing_image_url != image_url:
         connection = get_db(); remaining = connection.execute("SELECT COUNT(*) AS count FROM products WHERE image_url = ?", (existing_image_url,)).fetchone()["count"]; connection.close()

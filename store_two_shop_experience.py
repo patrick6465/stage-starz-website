@@ -356,11 +356,11 @@ PUBLIC_SCRIPT = r"""
           <p class="meta">Fulfillment fee: ${money(p.fulfillment_fee)} per item<br>Stock: ${p.stock}</p>
           <div class="field"><label>Size</label><select id="size-${p.id}">${p.sizes.map(x=>`<option>${x}</option>`).join('')}</select></div>
           ${p.show_color?`<div class="field"><label>Color</label><select id="color-${p.id}">${p.colors.map(x=>`<option>${x}</option>`).join('')}</select></div>`:''}
-          ${p.allow_name?`
-            <div class="field"><label>Add a name? (+${money(Number(settings.name_fee||10))})</label>
-              <select id="add-name-${p.id}" onchange="toggleName(${p.id})"><option value="no">No</option><option value="yes">Yes</option></select>
+          ${(p.allow_name||p.require_name)?`
+            <div class="field"><label>${p.require_name?'Add a name (required)':'Add a name?'} (+${money(Number(settings.name_fee||10))})</label>
+              <select id="add-name-${p.id}" onchange="toggleName(${p.id})" ${p.require_name?'disabled':''}>${p.require_name?'':'<option value="no">No</option>'}<option value="yes">Yes</option></select>
             </div>
-            <div class="field name-wrap" id="name-wrap-${p.id}"><label>Name exactly as desired</label><input id="name-${p.id}" maxlength="30"></div>`:''}
+            <div class="field name-wrap" id="name-wrap-${p.id}" ${p.require_name?'style="display:block"':''}><label>Name exactly as desired${p.require_name?' *':''}</label><input id="name-${p.id}" maxlength="30" ${p.require_name?'required':''}></div>`:''}
           <button class="add" ${purchasable?'':'disabled'} onclick="addToCart(${p.id})">${purchasable?'Add to Cart':'Ordering Currently Closed'}</button>
         </div>
       </article>`;
@@ -372,9 +372,9 @@ PUBLIC_SCRIPT = r"""
     if(shopType(p)==='spirit'&&!spiritIsOpen()){
       alert('Spirit Wear ordering is currently closed. '+spiritNote());return;
     }
-    const addName=p.allow_name&&document.getElementById(`add-name-${id}`).value==='yes';
+    const addName=Boolean(p.require_name)||(p.allow_name&&document.getElementById(`add-name-${id}`).value==='yes');
     const requestedName=addName?document.getElementById(`name-${id}`).value.trim():'';
-    if(addName&&!requestedName){alert('Please enter the name you want added.');return}
+    if(addName&&!requestedName){alert('Please enter the name you want printed.');document.getElementById(`name-${id}`).focus();return}
     cart.push({
       id:p.id,name:p.name,price:Number(p.sale_price??p.price),
       fulfillmentFee:Number(p.fulfillment_fee||0),

@@ -201,3 +201,30 @@ jobs:
           assert {s for s,v in Sizes(selected).values.items() if v}==set(selected)
           print('All 25 standard sizes and legacy/custom selections verified.')
           PY
+
+
+      - name: Verify mandatory personalization in the actual store
+        env:
+          DATABASE_URL: postgresql://testuser:testpassword@127.0.0.1:5432/stage_starz_test
+          SECRET_KEY: test-only-not-production
+          ADMIN_USERNAME: smoke-test
+          ADMIN_PASSWORD: smoke-test-only
+        run: |
+          python - <<'PY'
+          from seo_launch import app
+          from database import get_db
+          from store_checkout_pricing import quote_cart, CheckoutError
+          db=get_db()
+          pid=db.execute("""INSERT INTO products(name,category,price,fulfillment_fee,sizes,colors,show_color,allow_name,require_name,active,shop_type)
+            VALUES ('Required Name CI','CI',20,0,'M','Default',0,1,1,1,'everyday') RETURNING id""").fetchone()['id']
+          db.commit()
+          db.close()
+          client=app.test_client()
+          product=next(p for p in client.get('/api/products').get_json() if p['id']==pid)
+          assert product['require_name'] is True and product['allow_name'] is True
+          assert b'Add a name (required)' in client.get('/store').data
+          payload={'customer':{'name':'Test','email':'test@example.invalid','payment_method':'Cash','fulfillment_method':'Studio Pickup'},'items':[{'id':pid,'size':'M','color':'','requestedName':'   ','quantity':1}],'totals':{}}
+          rejected=client.post('/api/orders',json=payload)
+          assert rejected.status_code==400 and 'name to print' in rejected.get_json()['error'],rejected.get_json()
+          print('Required-name API flag, storefront and studio-order guard passed.')
+          PY

@@ -434,7 +434,8 @@ def register_product_media_gallery(
             form.get("sizes", "").strip(),
             form.get("colors", "Default").strip() or "Default",
             1 if form.get("show_color") == "on" else 0,
-            1 if form.get("allow_name") == "on" else 0,
+            1 if form.get("allow_name") == "on" or form.get("require_name") == "on" else 0,
+            1 if form.get("require_name") == "on" else 0,
             1 if form.get("active") == "on" else 0,
             image_url,
             form.get("emoji", "⭐").strip() or "⭐",
@@ -445,11 +446,11 @@ def register_product_media_gallery(
             if product_id_value:
                 product_id = int(product_id_value)
                 connection.execute(
-                    """UPDATE products SET name=?, category=?, description=?, price=?, sale_price=?, fulfillment_fee=?, stock=?, sizes=?, colors=?, show_color=?, allow_name=?, active=?, image_url=?, emoji=? WHERE id=?""",
+                    """UPDATE products SET name=?, category=?, description=?, price=?, sale_price=?, fulfillment_fee=?, stock=?, sizes=?, colors=?, show_color=?, allow_name=?, require_name=?, active=?, image_url=?, emoji=? WHERE id=?""",
                     values + (product_id,),
                 )
             else:
-                sql = """INSERT INTO products (name, category, description, price, sale_price, fulfillment_fee, stock, sizes, colors, show_color, allow_name, active, image_url, emoji) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+                sql = """INSERT INTO products (name, category, description, price, sale_price, fulfillment_fee, stock, sizes, colors, show_color, allow_name, require_name, active, image_url, emoji) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
                 if connection.backend == "postgresql":
                     sql += " RETURNING id"
                 cursor = connection.execute(sql, values)

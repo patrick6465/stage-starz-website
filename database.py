@@ -84,6 +84,7 @@ def init_db() -> None:
                 colors TEXT NOT NULL DEFAULT 'Default',
                 show_color INTEGER NOT NULL DEFAULT 1,
                 allow_name INTEGER NOT NULL DEFAULT 0,
+                require_name INTEGER NOT NULL DEFAULT 0,
                 active INTEGER NOT NULL DEFAULT 1,
                 image_url TEXT NOT NULL DEFAULT '',
                 emoji TEXT NOT NULL DEFAULT '⭐'
@@ -93,6 +94,7 @@ def init_db() -> None:
         cursor.execute(
             "ALTER TABLE products ADD COLUMN IF NOT EXISTS show_color INTEGER NOT NULL DEFAULT 1"
         )
+        cursor.execute("ALTER TABLE products ADD COLUMN IF NOT EXISTS require_name INTEGER NOT NULL DEFAULT 0")
     else:
         cursor.execute(
             """
@@ -109,6 +111,7 @@ def init_db() -> None:
                 colors TEXT NOT NULL DEFAULT 'Default',
                 show_color INTEGER NOT NULL DEFAULT 1,
                 allow_name INTEGER NOT NULL DEFAULT 0,
+                require_name INTEGER NOT NULL DEFAULT 0,
                 active INTEGER NOT NULL DEFAULT 1,
                 image_url TEXT NOT NULL DEFAULT '',
                 emoji TEXT NOT NULL DEFAULT '⭐'
@@ -123,6 +126,8 @@ def init_db() -> None:
             cursor.execute(
                 "ALTER TABLE products ADD COLUMN show_color INTEGER NOT NULL DEFAULT 1"
             )
+        if "require_name" not in columns:
+            cursor.execute("ALTER TABLE products ADD COLUMN require_name INTEGER NOT NULL DEFAULT 0")
 
     id_column = "SERIAL PRIMARY KEY" if connection.backend == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
 

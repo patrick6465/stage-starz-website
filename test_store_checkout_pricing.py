@@ -1,7 +1,7 @@
 """Run with python -m unittest test_store_checkout_pricing."""
 import unittest
 import sqlite3
-from store_checkout_pricing import quote_cart, CheckoutError
+from store_checkout_pricing import quote_cart, CheckoutError, verify_shop_items
 
 
 class PricingTests(unittest.TestCase):
@@ -50,6 +50,22 @@ class PricingTests(unittest.TestCase):
         self.db.execute("ALTER TABLE products ADD COLUMN shop_type TEXT DEFAULT 'unknown'")
         self.db.execute("INSERT INTO settings VALUES ('spirit_wear_open','1')")
         with self.assertRaises(CheckoutError):quote_cart(self.db,self.payload)
+    def test_optional_name_remains_optional(self):
+        self.payload["items"][0]["requestedName"]=""
+        self.assertEqual(quote_cart(self.db,self.payload)["totals"]["name_fees"],"0.00")
+    def test_required_name_enforced_at_quote_and_capture(self):
+        self.db.execute("ALTER TABLE products ADD COLUMN require_name INTEGER DEFAULT 1")
+        for value in ("", "   ", None):
+            self.payload["items"][0]["requestedName"]=value
+            with self.assertRaises(CheckoutError):
+                quote_cart(self.db,self.payload)
+            with self.assertRaises(CheckoutError):
+                verify_shop_items(self.db,self.payload["items"])
+        self.payload["items"][0]["requestedName"]="  Alex  "
+        result=quote_cart(self.db,self.payload)
+        self.assertEqual(result["items"][0]["requestedName"],"Alex")
+        self.assertEqual(result["totals"]["name_fees"],"20.00")
+        verify_shop_items(self.db,self.payload["items"])
     def test_tax_rounding(self):
         self.db.execute("UPDATE products SET sale_price=1.25")
         self.payload["items"][0]["quantity"]=1
