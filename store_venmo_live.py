@@ -252,7 +252,26 @@ def connection_check():
     <style>body{font:16px system-ui;background:#17102a;color:white;padding:24px}main{max-width:640px;margin:auto}a{color:#75e1e0}li{padding:10px}.ok{color:#a8f0c3}.bad{color:#ffcc94}</style></head>
     <body><main><a href="/admin/store">Return to Store Manager</a><h1>Live Venmo connection check</h1><p>Read-only checks. No orders or payments are created.</p>
     <ul>{% for label,ok in checks %}<li class="{{ 'ok' if ok else 'bad' }}">{{ 'PASS' if ok else 'CHECK' }} — {{ label }}</li>{% endfor %}</ul>
-    <p>These checks do not verify actual webhook delivery or live buyer eligibility. Live checkout remains unavailable.</p></main></body></html>
-    """,checks=checks))
+    <h2>Live browser eligibility</h2>
+    <p id="venmoEligibility" role="status">Checking availability with PayPal…</p>
+    <p>This does not open a payment session or create an order. Actual webhook delivery still requires a completed live payment test. Live checkout remains unavailable.</p>
+    <script>
+    async function checkVenmoEligibility(){
+      const output = document.getElementById("venmoEligibility");
+      try {
+        const sdk = await window.paypal.createInstance({
+          clientId: {{ client_id|tojson }},
+          components: ["venmo-payments"],
+          pageType: "checkout"
+        });
+        const methods = await sdk.findEligibleMethods({currencyCode:"USD"});
+        output.textContent = methods.isEligible("venmo") ? "PASS — Venmo available in this live browser session." : "CHECK — Venmo not eligible in this browser session.";
+        output.className = methods.isEligible("venmo") ? "ok" : "bad";
+      } catch (_) { output.textContent = "CHECK — Unable to initialize live Venmo eligibility."; output.className="bad"; }
+    }
+    </script>
+    {% if client_id %}<script async src="https://www.paypal.com/web-sdk/v6/core" onload="checkVenmoEligibility()" onerror="document.getElementById('venmoEligibility').textContent='CHECK — PayPal SDK could not load.'"></script>{% else %}<script>document.getElementById('venmoEligibility').textContent='CHECK — Live Client ID missing.';</script>{% endif %}
+    </main></body></html>
+    """,checks=checks,client_id=credentials()[0]))
     response.headers["Cache-Control"] = "no-store"
     return response
