@@ -61,6 +61,8 @@ from venmo_sandbox import sandbox as venmo_sandbox_blueprint
 app.register_blueprint(venmo_sandbox_blueprint)
 from store_venmo_preview import checkout as store_venmo_preview_blueprint
 app.register_blueprint(store_venmo_preview_blueprint)
+from store_venmo_live import live as store_venmo_live_blueprint
+app.register_blueprint(store_venmo_live_blueprint)
 app.secret_key = SECRET_KEY
 app.config.update(
     MAX_CONTENT_LENGTH=MAX_IMAGE_BYTES,
@@ -1159,6 +1161,14 @@ def sync_customer_from_email(email: str) -> None:
         family_id = ensure_family_for_customer(int(customer["id"]))
         if family_id:
             refresh_family_metrics(family_id)
+
+
+def _sync_live_venmo_order(record):
+    sync_customer_from_email(record["email"])
+    log_activity("New paid Venmo order", record["order_number"])
+
+
+app.extensions["store_venmo_paid_callback"] = _sync_live_venmo_order
 
 
 def get_active_announcement() -> dict[str, Any] | None:
@@ -8594,10 +8604,13 @@ def store_manager():
         "SELECT * FROM products ORDER BY category, name"
     ).fetchall()
     connection.close()
+    if not session.get("store_payment_settings_csrf"):
+        session["store_payment_settings_csrf"] = secrets.token_urlsafe(32)
     return render_template(
         "admin.html",
         products=rows_to_products(rows),
         settings=get_settings(),
+        payment_settings_csrf=session["store_payment_settings_csrf"],
     )
 
 
@@ -8688,6 +8701,29 @@ def delete_product(product_id: int):
     connection.commit()
     connection.close()
     log_activity("Product deleted", product["name"] if product else f"Product #{product_id}")
+    return redirect(url_for("store_manager"))
+
+
+@app.route("/admin/store/payment-settings", methods=["POST"])
+@permission_required("store")
+def save_store_payment_settings():
+    if session.get("admin_role") != "owner":
+        abort(403)
+    expected = session.get("store_payment_settings_csrf", "")
+    if not expected or not secrets.compare_digest(expected, request.form.get("csrf", "")):
+        abort(403)
+    enabled = "1" if request.form.get("allow_live_venmo") == "on" else "0"
+    connection = get_db()
+    try:
+        connection.execute(
+            "INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            ("allow_live_venmo", enabled),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    log_activity("Store payment preference updated", "Online Venmo requested " + ("on" if enabled == "1" else "off"))
+    flash("Payment preference saved. Live checkout is not activated yet.", "success")
     return redirect(url_for("store_manager"))
 
 
