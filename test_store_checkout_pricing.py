@@ -36,6 +36,20 @@ class PricingTests(unittest.TestCase):
     def test_reject_unavailable_personalization(self):
         self.db.execute("UPDATE products SET allow_name=0")
         with self.assertRaises(CheckoutError):quote_cart(self.db,self.payload)
+    def test_closed_spirit_wear_is_rejected(self):
+        self.db.execute("ALTER TABLE products ADD COLUMN shop_type TEXT DEFAULT 'spirit_wear'")
+        self.db.execute("INSERT INTO settings VALUES ('spirit_wear_open','0')")
+        with self.assertRaises(CheckoutError):quote_cart(self.db,self.payload)
+        self.db.execute("UPDATE settings SET value='1' WHERE key='spirit_wear_open'")
+        self.assertEqual(quote_cart(self.db,self.payload)["totals"]["total"],"79.00")
+    def test_everyday_remains_available_when_spirit_closed(self):
+        self.db.execute("ALTER TABLE products ADD COLUMN shop_type TEXT DEFAULT 'everyday'")
+        self.db.execute("INSERT INTO settings VALUES ('spirit_wear_open','0')")
+        self.assertEqual(quote_cart(self.db,self.payload)["totals"]["total"],"79.00")
+    def test_unknown_shop_assignment_is_rejected(self):
+        self.db.execute("ALTER TABLE products ADD COLUMN shop_type TEXT DEFAULT 'unknown'")
+        self.db.execute("INSERT INTO settings VALUES ('spirit_wear_open','1')")
+        with self.assertRaises(CheckoutError):quote_cart(self.db,self.payload)
     def test_tax_rounding(self):
         self.db.execute("UPDATE products SET sale_price=1.25")
         self.payload["items"][0]["quantity"]=1

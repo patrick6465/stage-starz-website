@@ -49,5 +49,13 @@ class PublicCheckoutTests(unittest.TestCase):
             self.assertEqual(result.status_code,409)
             api.assert_called_once_with("/v2/checkout/orders/ORDER123",token="test")
 
+    def test_closed_shop_before_capture_does_not_charge(self):
+        db=Mock()
+        db.execute.return_value.fetchone.return_value={"capture_request_id":"request","quote_json":"{\"items\":[{\"id\":1}]}"}
+        with patch.object(checkout,"get_db",return_value=db),patch.object(checkout,"schema"),patch.object(checkout,"enabled",return_value=True),patch.object(checkout,"token",return_value="test"),patch.object(checkout,"verify_shop_items",side_effect=checkout.CheckoutError("Shop closed")),patch.object(checkout,"api",return_value={"status":"APPROVED"}) as api:
+            result=self.client.post("/api/store/venmo/capture",json={"orderId":"ORDER123"},headers=self.headers)
+            self.assertEqual(result.status_code,409)
+            api.assert_called_once_with("/v2/checkout/orders/ORDER123",token="test")
+
 if __name__=="__main__":
     unittest.main()
