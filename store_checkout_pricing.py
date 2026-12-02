@@ -63,6 +63,8 @@ def verify_shop_items(connection, items):
         p=connection.execute("SELECT * FROM products WHERE id=? AND active=1",(product_id,)).fetchone()
         if not p or not shop_available(p,settings):
             raise CheckoutError("A product in your cart is no longer available for ordering. Review your cart.")
+        if int(dict(p).get("track_variants") or 0):
+            raise CheckoutError("This item requires studio payment for inventory verification.")
     return settings
 
 
@@ -108,6 +110,8 @@ def quote_cart(connection, payload):
             raise CheckoutError("A product in your cart is no longer available.")
         if not shop_available(p,settings):
             raise CheckoutError("A shop in your cart is currently closed or unavailable. Review your cart.")
+        if int(dict(p).get("track_variants") or 0):
+            raise CheckoutError("This item requires studio payment for inventory verification.")
         size = field(item,"size",100,True)
         color = field(item,"color",100)
         requested_name = field(item,"requestedName",30)
