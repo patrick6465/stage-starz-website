@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Venmo balance availability check</title><style>body{background:#17102a;color:white;font:16px system-ui;padding:24px}main{max-width:620px;margin:auto}a{color:#76e4e4}.warn{background:#4b331c;padding:16px;border-radius:10px}venmo-button{display:block;max-width:300px;margin:20px 0}venmo-button[hidden]{display:none}</style></head><body><main>
+<a href="/admin/store">Return to Store Manager</a><h1>Venmo balance availability check</h1>
+<p class="warn">LIVE $1.00 checkout preview. Check the available payment methods, then cancel or close the payment window. <strong>Do not approve or submit the payment.</strong> This preview has no payment capture endpoint and does not create a merchandise order.</p>
+<venmo-button id="pay" hidden></venmo-button><p id="status" role="status">Checking live availability…</p>
+<script>
+const statusEl=document.getElementById("status"),button=document.getElementById("pay");
+let busy=false;
+async function create(){const response=await fetch("/admin/store/venmo-balance-check/create",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Test-CSRF":{{ csrf|tojson }}},body:"{}"});const r=await response.json();if(!response.ok)throw Error(r.error||"Preview request failed.");return {orderId:r.id}}
+async function init(){try{const sdk=await window.paypal.createInstance({clientId:{{ client_id|tojson }},components:["venmo-payments"],pageType:"checkout"});const methods=await sdk.findEligibleMethods({currencyCode:"USD"});if(!methods.isEligible("venmo")){statusEl.textContent="Venmo is not available in this browser.";return}
+const payment=sdk.createVenmoOneTimePaymentSession({onApprove(){button.hidden=true;statusEl.textContent="Approval received; no payment capture was requested. Check PayPal or Venmo if you see a pending transaction."},onCancel(){busy=false;statusEl.textContent="Preview canceled. No payment capture was requested."},onError(){busy=false;statusEl.textContent="Preview could not complete. No payment capture was requested."}});
+button.hidden=false;statusEl.textContent="Open the payment window to inspect funding methods, then cancel.";
+button.addEventListener("click",()=>{if(busy)return;busy=true;payment.start({presentationMode:"auto"},create()).catch(e=>{busy=false;statusEl.textContent=e.message||"Unable to open preview."})});
+}catch(e){statusEl.textContent="Unable to initialize live Venmo."}}
+</script><script async src="https://www.paypal.com/web-sdk/v6/core" onload="init()" onerror="document.getElementById('status').textContent='Unable to load PayPal.'"></script>
+</main></body></html>

@@ -138,3 +138,35 @@ def live_test_capture():
         return jsonify(error="Payment not yet verified. Do not pay again; refresh and review PayPal activity."),502
     finally:
         db.close()
+
+
+@live.get("/admin/store/venmo-balance-check")
+def balance_check():
+    protect()
+    if not session.get("venmo_live_test_csrf"):
+        session["venmo_live_test_csrf"]=secrets.token_urlsafe(32)
+    response=current_app.make_response(render_template("venmo_balance_check.html",
+        client_id=credentials()[0],csrf=session["venmo_live_test_csrf"]))
+    response.headers["Cache-Control"]="no-store"
+    return response
+
+
+@live.post("/admin/store/venmo-balance-check/create")
+def balance_check_create():
+    """Create an approval-only checkout. Deliberately no capture route."""
+    protect(True)
+    try:
+        request_id=secrets.token_hex(16)
+        result=api("/v2/checkout/orders","POST",{
+            "intent":"CAPTURE",
+            "purchase_units":[{"reference_id":"balance-check-"+request_id,
+                "description":"Stage Starz payment method preview - do not pay",
+                "amount":{"currency_code":"USD","value":AMOUNT}}],
+            "payment_source":{"venmo":{"experience_context":{"shipping_preference":"NO_SHIPPING"}}}
+        },token=token(),request_id=request_id)
+        if not valid_id(result.get("id")):
+            raise ValueError("Invalid PayPal order.")
+        # Never save this order in either capture-enabled table.
+        return jsonify(id=result["id"])
+    except Exception:
+        return jsonify(error="Could not open payment-method preview."),502
