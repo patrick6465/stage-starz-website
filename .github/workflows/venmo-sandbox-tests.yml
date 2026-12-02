@@ -1,7 +1,7 @@
 name: Venmo sandbox checks
 on:
   push:
-    branches: [venmo-store-checkout]
+    branches: [venmo-store-checkout, venmo-live-order-integration]
   pull_request:
     branches: [railway-deployment]
 permissions:
@@ -14,9 +14,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m py_compile app.py store_checkout_pricing.py store_venmo_preview.py venmo_sandbox.py
-      - run: python -m unittest -v test_store_checkout_pricing
-      - run: pip install Jinja2
+      - run: python -m py_compile app.py store_checkout_pricing.py store_venmo_preview.py venmo_sandbox.py store_venmo_live.py
+      - run: pip install Flask Jinja2
+      - run: python -m unittest -v test_store_checkout_pricing test_store_venmo_live
       - run: |
           python - <<'PY'
           from jinja2 import Environment, FileSystemLoader
