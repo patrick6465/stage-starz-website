@@ -256,5 +256,92 @@ body .size-picker .size-picker-title,body .size-picker .size-help,body .size-pic
   });
 })();
 </script>
+<script id="ss-product-photo-optimizer">
+(function(){
+  'use strict';
+  const MAX_BYTES=100*1024*1024;
+  const PREPARE_BYTES=8*1024*1024;
+  const MAX_EDGE=2400;
+  const photoFields=['product_image','product_image_2','product_image_3','product_image_4'];
+  // Only optimize the browser's copy. Preserve alpha with WebP or PNG, and
+  // leave unsupported formats to the server's existing decoder.
+  async function preparePhoto(file){
+    if(!file||file.size>MAX_BYTES||typeof createImageBitmap!=='function')return file;
+    if(!/image\/(png|jpeg|webp|bmp|avif)/i.test(file.type)&&! /\.(png|jpe?g|webp|bmp|avif)$/i.test(file.name))return file;
+    let bitmap;
+    let canvas;
+    try{
+      bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});
+      const edge=Math.max(bitmap.width,bitmap.height);
+      if(edge<=MAX_EDGE&&file.size<=PREPARE_BYTES)return file;
+      const scale=Math.min(1,MAX_EDGE/edge);
+      canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+      canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+      const ctx=canvas.getContext('2d',{alpha:true});
+      if(!ctx)throw new Error('Canvas unavailable');
+      ctx.imageSmoothingEnabled=true;
+      ctx.imageSmoothingQuality='high';
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',0.95));
+      if(!blob||!blob.size||!['image/webp','image/png'].includes(blob.type))return file;
+      if(edge<=MAX_EDGE&&blob.size>=file.size)return file;
+      const ext=blob.type==='image/webp'?'.webp':'.png';
+      return new File([blob],file.name.replace(/\.[^.]+$/,'')+'-store'+ext,{type:blob.type,lastModified:file.lastModified});
+    }finally{
+      if(bitmap)bitmap.close();
+      if(canvas){canvas.width=0;canvas.height=0;}
+    }
+  }
+
+  document.addEventListener('submit',async function(event){
+    const form=event.target;
+    if(!form.matches('form[action="/admin/product/save"]'))return;
+    if(form.dataset.ssPhotoReady==='1'){delete form.dataset.ssPhotoReady;return;}
+    if(form.dataset.ssPhotoPreparing==='1'){event.preventDefault();return;}
+    const inputs=photoFields.map(name=>form.elements.namedItem(name)).filter(input=>input&&input.files&&input.files.length);
+    if(!inputs.length)return;
+    event.preventDefault();
+    form.dataset.ssPhotoPreparing='1';
+    const button=event.submitter||form.querySelector('button.primary');
+    const originalLabel=button?button.textContent:'';
+    const status=document.createElement('p');
+    status.className='small';status.setAttribute('role','status');
+    status.setAttribute('aria-live','polite');
+    if(button)button.insertAdjacentElement('beforebegin',status);else form.appendChild(status);
+    if(button){button.disabled=true;button.textContent='Optimizing photos…';}
+    let resized=0;
+    try{
+      for(const input of inputs){
+        const file=input.files[0];
+        status.textContent='Preparing '+file.name+' ('+(file.size/1024/1024).toFixed(1)+' MB)…';
+        try{
+          const result=await preparePhoto(file);
+          if(result!==file){
+            const transfer=new DataTransfer();
+            transfer.items.add(result);
+            input.files=transfer.files;
+            resized++;
+          }
+        }catch(error){
+          // A browser decode failure must not discard the original upload.
+          console.warn('Product photo will be processed on the server instead',error);
+        }
+      }
+      status.textContent=resized?'Photos optimized. Saving product…':'Saving product…';
+      if(button){button.disabled=false;button.textContent='Saving product…';}
+      delete form.dataset.ssPhotoPreparing;
+      form.dataset.ssPhotoReady='1';
+      if(form.requestSubmit)form.requestSubmit(button||undefined);
+      else HTMLFormElement.prototype.submit.call(form);
+      // If native validation blocks submission, allow the owner to try again.
+      delete form.dataset.ssPhotoReady;
+    }finally{
+      delete form.dataset.ssPhotoPreparing;
+      if(button){button.disabled=false;button.textContent=originalLabel;}
+    }
+  });
+})();
+</script>
 </body>
 </html>
