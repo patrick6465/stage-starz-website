@@ -59,6 +59,8 @@ def create():
     connection = get_db()
     try:
         quote = quote_cart(connection, payload)
+        if payload.get("displayed_total") != quote["totals"]["total"]:
+            return jsonify(error="The cart total changed. Refresh the shop and review the price before paying."),409
         test_table(connection)
         checkout_id = secrets.token_hex(16)
         paypal = api("/v2/checkout/orders","POST",{
