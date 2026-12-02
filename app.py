@@ -61,7 +61,8 @@ from venmo_sandbox import sandbox as venmo_sandbox_blueprint
 app.register_blueprint(venmo_sandbox_blueprint)
 from store_venmo_preview import checkout as store_venmo_preview_blueprint
 app.register_blueprint(store_venmo_preview_blueprint)
-from store_venmo_live import live as store_venmo_live_blueprint
+from store_venmo_live import live as store_venmo_live_blueprint, configured as venmo_configured, enabled as venmo_enabled, credentials as venmo_credentials, schema as venmo_payment_schema
+from store_venmo_checkout import buyer as venmo_buyer
 import store_venmo_live_test  # register private routes before blueprint
 app.register_blueprint(store_venmo_live_blueprint)
 app.secret_key = SECRET_KEY
@@ -1385,7 +1386,16 @@ def website_home():
 
 @app.route("/store")
 def storefront():
-    return render_template("store.html")
+    connection=get_db()
+    try:
+        available=venmo_enabled(connection)
+    finally:
+        connection.close()
+    response=app.make_response(render_template("store.html", live_ready=venmo_configured(),
+        live_venmo=available, live_client_id=venmo_credentials()[0] if available else "",
+        live_csrf=venmo_buyer() if available else ""))
+    response.headers["Cache-Control"]="no-store"
+    return response
 
 
 PUBLIC_SITE_EXTENSIONS = {
@@ -3018,6 +3028,9 @@ def create_order():
     name = str(customer.get("name", "")).strip()
     email = str(customer.get("email", "")).strip()
     payment = str(customer.get("payment_method", "")).strip()
+    # Never permit browser submissions to impersonate a verified online payment.
+    if payment not in ({"Cash"} if venmo_configured() else {"Cash","Venmo"}):
+        return jsonify({"error":"Choose a valid studio payment method."}),400
     if not name or not email or not payment:
         return jsonify({"error": "Name, email, and payment method are required."}), 400
     if not items:
@@ -8265,9 +8278,12 @@ def add_customer_note(customer_id: int):
 def orders_dashboard():
     status = request.args.get("status", "").strip()
     connection = get_db()
+    venmo_payment_schema(connection)
+    payment_query = """SELECT o.*, p.status AS verified_payment_status,
+        p.capture_id AS verified_capture_id, p.amount AS verified_payment_amount
+        FROM orders o LEFT JOIN store_venmo_live_payments p ON p.order_id=o.id"""
     rows = connection.execute(
-        "SELECT * FROM orders WHERE status = ? ORDER BY id DESC" if status else
-        "SELECT * FROM orders ORDER BY id DESC",
+        payment_query + (" WHERE o.status=? " if status else " ") + "ORDER BY o.id DESC",
         (status,) if status else (),
     ).fetchall()
     summary = connection.execute(
@@ -8288,7 +8304,11 @@ def orders_dashboard():
 @login_required
 def order_detail(order_id: int):
     connection = get_db()
-    order = connection.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
+    venmo_payment_schema(connection)
+    order = connection.execute("""SELECT o.*, p.status AS verified_payment_status,
+        p.capture_id AS verified_capture_id, p.amount AS verified_payment_amount
+        FROM orders o LEFT JOIN store_venmo_live_payments p ON p.order_id=o.id
+        WHERE o.id=?""", (order_id,)).fetchone()
     items = connection.execute("SELECT * FROM order_items WHERE order_id=? ORDER BY id", (order_id,)).fetchall()
     connection.close()
     if not order:
