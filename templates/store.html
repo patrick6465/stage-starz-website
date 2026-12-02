@@ -98,7 +98,7 @@
 <div class="checkout-grid">
 <div><label>Name</label><input id="customerName"></div><div><label>Email</label><input id="customerEmail" type="email"></div>
 <div><label>Phone</label><input id="customerPhone"></div><div><label>Payment method</label><select id="paymentMethod"><option>Venmo</option><option>Cash</option></select></div>
-<div><label>Fulfillment</label><select id="fulfillmentMethod"><option>Studio Pickup</option><option>Customer Shipping</option></select></div>
+<div><label>Fulfillment</label><select id="fulfillmentMethod"><option>Studio Pickup</option></select></div>
 <div class="full"><label>Order notes</label><textarea id="orderNotes" rows="3"></textarea></div>
 </div><div class="checkout-actions"><button class="cancel-checkout" onclick="closeCheckout()">Cancel</button>{% if venmo_preview %}<venmo-button id="previewVenmo" type="pay" hidden></venmo-button>{% else %}<button class="place-order" onclick="submitOrder()">Place Order</button>{% endif %}</div>
 {% if venmo_preview %}<p id="previewStatus" role="status">Checking Venmo sandbox availability…</p>{% endif %}</section></div>
@@ -110,6 +110,12 @@ const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).
 async function load(){
   products=await fetch('/api/products').then(r=>r.json());
   settings=await fetch('/api/settings').then(r=>r.json());
+  const fulfillmentSelect=document.getElementById('fulfillmentMethod');
+  fulfillmentSelect.innerHTML='<option>Studio Pickup</option>';
+  {% if not venmo_preview %}
+  if(String(settings.allow_customer_shipping)==='1') fulfillmentSelect.add(new Option('Customer Shipping','Customer Shipping'));
+  {% endif %}
+  fulfillmentSelect.value='Studio Pickup';
   document.getElementById('storeName').textContent=settings.store_name||'Stardust Ship-it-Shop';
   const cats=[...new Set(products.map(p=>p.category))];
   document.getElementById('category').innerHTML='<option value="">All categories</option>'+cats.map(c=>`<option>${c}</option>`).join('');
