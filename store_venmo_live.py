@@ -143,6 +143,14 @@ def record_verified_order(connection, paypal_order_id, result):
         c["fulfillment_method"],c["notes"],*[float(t[k]) for k in
         ("subtotal","name_fees","fulfillment_fees","shipping_fee","tax","total")]))
     order_id = cursor.fetchone()["id"] if connection.backend=="postgresql" else cursor.lastrowid
+    # Some deployed stores have an independent payment_status field used by packing slips.
+    if connection.backend=="postgresql":
+        has_payment_status=connection.execute("""SELECT 1 FROM information_schema.columns
+            WHERE table_schema=current_schema() AND table_name='orders' AND column_name='payment_status'""").fetchone()
+    else:
+        has_payment_status=any(r["name"]=="payment_status" for r in connection.execute("PRAGMA table_info(orders)").fetchall())
+    if has_payment_status:
+        connection.execute("UPDATE orders SET payment_status='Paid' WHERE id=?",(order_id,))
     for i in quote["items"]:
         connection.execute("""INSERT INTO order_items(order_id,product_id,product_name,size,color,
             requested_name,item_price,name_fee,fulfillment_fee,quantity) VALUES (?,?,?,?,?,?,?,?,?,?)""",
