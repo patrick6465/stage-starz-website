@@ -15,8 +15,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m py_compile app.py store_checkout_pricing.py store_venmo_preview.py venmo_sandbox.py store_venmo_live.py
+      - run: pip install Flask Jinja2
       - run: python -m unittest -v test_store_checkout_pricing test_store_venmo_live
-      - run: pip install Jinja2
       - run: |
           python - <<'PY'
           from jinja2 import Environment, FileSystemLoader
