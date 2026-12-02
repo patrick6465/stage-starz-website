@@ -117,3 +117,46 @@ def public_capture():
         return error("Payment confirmation is incomplete. Do not submit another payment. Contact the studio with your PayPal reference.",502)
     finally:
         db.close()
+
+
+@live.get("/admin/store/venmo-launch-check")
+def launch_check():
+    """Read-only runtime inspection; never displays secrets or customer records."""
+    from flask import abort, render_template
+    from store_venmo_live import configured
+    if not session.get("admin_logged_in") or session.get("admin_role") != "owner":
+        abort(403)
+    db=get_db()
+    try:
+        # Only expose shop-related boolean controls, never arbitrary setting values.
+        rows=db.execute("SELECT key,value FROM settings ORDER BY key").fetchall()
+        flags=[(r["key"],r["value"]) for r in rows
+               if any(w in r["key"].lower() for w in ("shop","spirit","everyday","shipping","venmo","store"))
+               and str(r["value"]).lower() in {"0","1","true","false","open","closed","on","off"}]
+        categories=[dict(r) for r in db.execute("""SELECT category, COUNT(*) AS total,
+            SUM(CASE WHEN active=1 THEN 1 ELSE 0 END) AS active
+            FROM products GROUP BY category ORDER BY category""").fetchall()]
+        checks=[
+            ("Production readiness gate",configured()),
+            ("Public online Venmo enabled",enabled(db)),
+            ("Live payment create and capture routes registered",
+             all(route in {r.rule for r in current_app.url_map.iter_rules()}
+                 for route in ("/api/store/venmo/create","/api/store/venmo/capture"))),
+        ]
+        source,_,_=current_app.jinja_env.loader.get_source(current_app.jinja_env,"store.html")
+        import hashlib
+        digest=hashlib.sha256(source.encode()).hexdigest()[:16]
+        columns=[]
+        if db.backend=="postgresql":
+            columns=[r["column_name"] for r in db.execute("""SELECT column_name FROM information_schema.columns
+                WHERE table_schema=current_schema() AND table_name='products' ORDER BY ordinal_position""").fetchall()]
+        else:
+            columns=[r["name"] for r in db.execute("PRAGMA table_info(products)").fetchall()]
+        response=current_app.make_response(render_template("venmo_launch_check.html",checks=checks,flags=flags,
+            categories=categories,columns=columns,template_hash=digest,
+            two_shops="Everyday Stage Starz Shop" in source and "Official Spirit Wear" in source,
+            live_template='id="liveVenmo"' in source))
+        response.headers["Cache-Control"]="no-store"
+        return response
+    finally:
+        db.close()
