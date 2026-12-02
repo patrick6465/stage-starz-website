@@ -164,7 +164,11 @@ def launch_check():
                 FROM products GROUP BY shop_type ORDER BY shop_type""").fetchall()]
             for group in shop_groups:
                 group["recognized"]=shop_kind(group)
+        tracked_products=0
+        if "track_variants" in columns:
+            tracked_products=db.execute("SELECT COUNT(*) AS n FROM products WHERE active=1 AND track_variants=1").fetchone()["n"]
         response=current_app.make_response(render_template("venmo_launch_check.html",checks=checks,flags=flags,
+            tracked_products=tracked_products,
             shop_groups=shop_groups,
             categories=categories,columns=columns,template_hash=digest,
             two_shops="Everyday Stage Starz Shop" in source and "Official Spirit Wear" in source,
