@@ -3051,7 +3051,7 @@ def create_order():
         if not shipping_setting or shipping_setting["value"] != "1":
             connection.close()
             return jsonify({"error": "Orders are currently available for studio pickup only."}), 400
-    import hashlib
+    import hashlib, re
     request_id=data.get("request_id","")
     if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id):
         connection.close()
@@ -3060,8 +3060,6 @@ def create_order():
     order_number=f"SS-{date.today().strftime('%Y%m%d')}-S{secrets.token_hex(5).upper()}"
     from store_order_writer import write_order
     try:
-        connection.execute("""CREATE TABLE IF NOT EXISTS store_studio_order_requests (
-            request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, order_number TEXT NOT NULL)""")
         cursor=connection.execute("""INSERT INTO store_studio_order_requests(request_id,fingerprint,order_number)
             VALUES (?,?,?) ON CONFLICT(request_id) DO NOTHING""",(request_id,fingerprint,order_number))
         if cursor.rowcount==0:
