@@ -223,6 +223,19 @@ def init_db() -> None:
         """
     )
 
+    # Legacy production stores use unit_price, while newer reports read item_price.
+    # Add the compatibility column only once and preserve existing item values.
+    if connection.backend == "postgresql":
+        item_columns = {row["column_name"] for row in cursor.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='order_items'"
+        ).fetchall()}
+    else:
+        item_columns = {row["name"] for row in cursor.execute("PRAGMA table_info(order_items)").fetchall()}
+    if "item_price" not in item_columns:
+        cursor.execute("ALTER TABLE order_items ADD COLUMN item_price DOUBLE PRECISION NOT NULL DEFAULT 0")
+        if "unit_price" in item_columns:
+            cursor.execute("UPDATE order_items SET item_price=COALESCE(unit_price,0)")
+
     cursor.execute(
         f"""
         CREATE TABLE IF NOT EXISTS customers (

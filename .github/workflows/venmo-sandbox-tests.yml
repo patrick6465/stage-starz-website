@@ -343,6 +343,18 @@ jobs:
           import json
           db=get_db()
           db.execute('ALTER TABLE orders DROP COLUMN shipping_fee')
+          # Reproduce the actual production schema, including its required timestamp
+          # without a default, legacy addresses and legacy item pricing fields.
+          db.execute('ALTER TABLE orders ALTER COLUMN created_at DROP DEFAULT')
+          for name in ['address1','address2','city','state','postal_code','payment_status']:
+              db.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS "+name+" TEXT NOT NULL DEFAULT ''")
+              db.execute('ALTER TABLE orders ALTER COLUMN '+name+' DROP DEFAULT')
+          db.execute('ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping DOUBLE PRECISION NOT NULL DEFAULT 0')
+          db.execute('ALTER TABLE orders ALTER COLUMN shipping DROP DEFAULT')
+          db.execute('ALTER TABLE order_items RENAME COLUMN item_price TO unit_price')
+          db.execute('ALTER TABLE order_items ALTER COLUMN unit_price DROP DEFAULT')
+          db.execute('ALTER TABLE order_items ADD COLUMN line_total DOUBLE PRECISION NOT NULL DEFAULT 0')
+          db.execute('ALTER TABLE order_items ALTER COLUMN line_total DROP DEFAULT')
           db.commit()
           db.close()
           init_db()
@@ -372,6 +384,15 @@ jobs:
           assert payment['status']=='Paid' and payment['order_id']
           assert db.execute("SELECT COUNT(*) AS n FROM orders WHERE customer_email='recovery@example.invalid'").fetchone()['n']==1
           assert db.execute('SELECT COUNT(*) AS n FROM order_items WHERE order_id=?',(payment['order_id'],)).fetchone()['n']==1
+          order=db.execute('SELECT * FROM orders WHERE id=?',(payment['order_id'],)).fetchone()
+          item=db.execute('SELECT * FROM order_items WHERE order_id=?',(payment['order_id'],)).fetchone()
+          assert order['created_at'] and order['payment_status']=='Paid' and order['shipping']==0
+          assert item['unit_price']==item['item_price']==12 and item['line_total']==14
+          from store_order_writer import write_order
+          manual_id=write_order(db,"CI-LEGACY-STUDIO",quote["customer"],quote["totals"],quote["items"],"Cash")
+          manual=db.execute("SELECT payment_status,created_at FROM orders WHERE id=?",(manual_id,)).fetchone()
+          assert manual['payment_status']=='Due' and manual['created_at']
+          db.rollback()
           db.close()
           print('Legacy schema upgraded; captured order recovered once without issuing another charge.')
           PY
