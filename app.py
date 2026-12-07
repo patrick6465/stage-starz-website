@@ -1136,6 +1136,17 @@ def sync_customer_from_email(email: str) -> None:
             update=[k for k in selected if k in {"name","phone","order_count","lifetime_value","last_order_at","updated_at","last_order_date","total_orders","lifetime_spending"}]
             connection.execute("INSERT INTO customers ("+",".join(selected)+") VALUES ("+",".join("?" for k in selected)+") ON CONFLICT(email) DO UPDATE SET "+",".join(k+"=excluded."+k for k in update),tuple(values[k] for k in selected))
             connection.commit()
+        elif summary:
+            # Cancelling the final test order must also clear cached order totals.
+            if connection.backend=="postgresql":
+                columns={r["column_name"] for r in connection.execute("""SELECT column_name FROM information_schema.columns
+                    WHERE table_schema=current_schema() AND table_name='customers'""").fetchall()}
+            else:
+                columns={r["name"] for r in connection.execute("PRAGMA table_info(customers)").fetchall()}
+            values={"order_count":0,"lifetime_value":0,"total_orders":0,"lifetime_spending":0,"updated_at":datetime.utcnow()}
+            selected=[k for k in values if k in columns]
+            connection.execute("UPDATE customers SET "+",".join(k+"=?" for k in selected)+" WHERE email=?",tuple(values[k] for k in selected)+(normalized_email,))
+            connection.commit()
         customer=connection.execute("SELECT id,family_id FROM customers WHERE email=?",(normalized_email,)).fetchone()
     finally:
         connection.close()
