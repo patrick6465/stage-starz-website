@@ -3063,48 +3063,13 @@ def create_order():
             return jsonify({"error": "Orders are currently available for studio pickup only."}), 400
     next_id = connection.execute("SELECT COALESCE(MAX(id),0)+1 AS next_id FROM orders").fetchone()["next_id"]
     order_number = f"SS-{date.today().strftime('%Y%m%d')}-{int(next_id):04d}"
-    insert_sql = """
-        INSERT INTO orders (
-            order_number, customer_name, customer_email, customer_phone,
-            payment_method, fulfillment_method, notes,
-            subtotal, name_fees, fulfillment_fees, shipping_fee, tax, total, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New')
-    """
-    if connection.backend == "postgresql":
-        insert_sql += " RETURNING id"
-
-    cursor = connection.execute(
-        insert_sql,
-        (
-            order_number, name, email, str(customer.get("phone","")).strip(),
-            payment, fulfillment,
-            str(customer.get("notes","")).strip(),
-            float(totals.get("subtotal") or 0), float(totals.get("name_fees") or 0),
-            float(totals.get("fulfillment_fees") or 0), float(totals.get("shipping_fee") or 0),
-            float(totals.get("tax") or 0), float(totals.get("total") or 0),
-        ),
-    )
-    order_id = (
-        cursor.fetchone()["id"]
-        if connection.backend == "postgresql"
-        else cursor.lastrowid
-    )
-    for item in items:
-        connection.execute(
-            """
-            INSERT INTO order_items (
-                order_id, product_id, product_name, size, color, requested_name,
-                item_price, name_fee, fulfillment_fee, quantity
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                order_id, item.get("id"), str(item.get("name","")).strip(),
-                str(item.get("size","")).strip(), str(item.get("color","")).strip(),
-                str(item.get("requestedName","")).strip(), float(item.get("price") or 0),
-                float(item.get("nameFee") or 0), float(item.get("fulfillmentFee") or 0),
-                int(item.get("quantity") or 1),
-            ),
-        )
+    from store_order_writer import write_order
+    try:
+        order_id = write_order(connection,order_number,dict(customer,name=name,email=email,fulfillment_method=fulfillment),totals,items,payment)
+    except Exception:
+        connection.rollback()
+        connection.close()
+        raise
     connection.commit()
     connection.close()
     sync_customer_from_email(email)
