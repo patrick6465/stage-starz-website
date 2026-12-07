@@ -8265,12 +8265,12 @@ def orders_dashboard():
         p.capture_id AS verified_capture_id, p.amount AS verified_payment_amount
         FROM orders o LEFT JOIN store_venmo_live_payments p ON p.order_id=o.id"""
     rows = connection.execute(
-        payment_query + (" WHERE o.status=? " if status else " ") + "ORDER BY o.id DESC",
-        (status,) if status else (),
+        payment_query + (" " if status=="All" else " WHERE o.status=? " if status else " WHERE o.status!='Cancelled' ") + "ORDER BY o.id DESC",
+        (status,) if status and status!="All" else (),
     ).fetchall()
     summary = connection.execute(
         """
-        SELECT COUNT(*) AS total_orders,
+        SELECT COALESCE(SUM(CASE WHEN status!='Cancelled' THEN 1 ELSE 0 END),0) AS total_orders,
         SUM(CASE WHEN status='New' THEN 1 ELSE 0 END) AS new_orders,
         SUM(CASE WHEN status='Processing' THEN 1 ELSE 0 END) AS processing_orders,
         SUM(CASE WHEN status='Ready' THEN 1 ELSE 0 END) AS ready_orders,
@@ -8280,6 +8280,56 @@ def orders_dashboard():
     ).fetchone()
     connection.close()
     return render_template("orders.html", orders=[dict(r) for r in rows], summary=dict(summary), selected_status=status)
+
+
+def cleanup_eligible(order):
+    return (str(order.get("payment_method") or "").strip().lower() in {"cash","venmo","pay at studio"}
+        and str(order.get("payment_status") or "").strip().lower() in {"due","unpaid","not paid"}
+        and order.get("status") in {"New","Ready"}
+        and not order.get("linked_payment"))
+
+
+@app.route("/admin/orders/test-cleanup", methods=["GET","POST"])
+@permission_required("orders")
+def test_order_cleanup():
+    if session.get("admin_role")!="owner":
+        abort(403)
+    if not session.get("test_cleanup_csrf"):
+        session["test_cleanup_csrf"]=secrets.token_urlsafe(32)
+    email=(request.form.get("email","") if request.method=="POST" else request.args.get("email","")).strip().lower()
+    connection=get_db()
+    try:
+        venmo_payment_schema(connection)
+        rows=[dict(r) for r in connection.execute("""SELECT o.*,p.checkout_id AS linked_payment
+            FROM orders o LEFT JOIN store_venmo_live_payments p ON p.order_id=o.id
+            WHERE LOWER(TRIM(o.customer_email))=? AND o.status!='Cancelled' ORDER BY o.id DESC""",(email,)).fetchall()] if email else []
+        if request.method=="POST":
+            if not secrets.compare_digest(session["test_cleanup_csrf"],request.form.get("csrf","")):
+                abort(403)
+            if request.form.get("confirm")!="yes":
+                flash("Confirm the selected orders are tests first.","error")
+                return redirect(url_for("test_order_cleanup",email=email))
+            ids=set(request.form.getlist("order_id"))
+            eligible={str(r["id"]):r for r in rows if cleanup_eligible(r)}
+            if not ids or not ids.issubset(eligible):
+                flash("No changes made: selection was empty or included a protected order.","error")
+                return redirect(url_for("test_order_cleanup",email=email))
+            for order_id in sorted(ids,key=int):
+                lock=" FOR UPDATE" if connection.backend=="postgresql" else ""
+                row=connection.execute("SELECT * FROM orders WHERE id=?"+lock,(int(order_id),)).fetchone()
+                linked=connection.execute("SELECT 1 FROM store_venmo_live_payments WHERE order_id=?",(int(order_id),)).fetchone()
+                if not row or str(row["customer_email"]).strip().lower()!=email or not cleanup_eligible(dict(row,linked_payment=bool(linked))):
+                    connection.rollback()
+                    flash("An order changed or is protected. No orders were cancelled.","error")
+                    return redirect(url_for("test_order_cleanup",email=email))
+                connection.execute("UPDATE orders SET status='Cancelled' WHERE id=?",(int(order_id),))
+            connection.commit()
+            safe_order_followup(email,"Bulk test order cancellation",str(len(ids))+" selected orders")
+            flash(str(len(ids))+" test orders cancelled. No payments were refunded or charged.","success")
+            return redirect(url_for("test_order_cleanup",email=email))
+        return render_template("test_order_cleanup.html",email=email,orders=[dict(r,eligible=cleanup_eligible(r)) for r in rows],csrf=session["test_cleanup_csrf"])
+    finally:
+        connection.close()
 
 
 @app.route("/admin/orders/<int:order_id>")
