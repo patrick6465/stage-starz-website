@@ -177,3 +177,64 @@ def launch_check():
         return response
     finally:
         db.close()
+
+
+@live.get("/admin/store/venmo-recovery")
+def recovery_page():
+    from flask import abort, render_template
+    if not session.get("admin_logged_in") or session.get("admin_role")!="owner":
+        abort(403)
+    if not session.get("venmo_recovery_csrf"):
+        session["venmo_recovery_csrf"]=secrets.token_urlsafe(32)
+    db=get_db()
+    try:
+        schema(db)
+        rows=db.execute("""SELECT p.paypal_order_id,p.amount,p.status,p.created_at,
+            p.capture_id,o.order_number FROM store_venmo_live_payments p
+            LEFT JOIN orders o ON o.id=p.order_id WHERE p.paypal_order_id IS NOT NULL
+            ORDER BY p.created_at DESC LIMIT 100""").fetchall()
+        response=current_app.make_response(render_template("venmo_recovery.html",
+            payments=[dict(r) for r in rows],csrf=session["venmo_recovery_csrf"]))
+        response.headers["Cache-Control"]="no-store"
+        return response
+    finally:
+        db.close()
+
+
+@live.post("/admin/store/venmo-recovery")
+def recover_payment():
+    from flask import abort, flash, redirect
+    if not session.get("admin_logged_in") or session.get("admin_role")!="owner":
+        abort(403)
+    expected=session.get("venmo_recovery_csrf","")
+    if not expected or not secrets.compare_digest(expected,request.form.get("csrf","")):
+        abort(403)
+    order_id=request.form.get("paypal_order_id","")
+    if not valid_id(order_id):
+        abort(400)
+    db=get_db()
+    try:
+        schema(db)
+        row=db.execute("SELECT checkout_id FROM store_venmo_live_payments WHERE paypal_order_id=?",(order_id,)).fetchone()
+    finally:
+        db.close()
+    if not row:
+        abort(404)
+    try:
+        # Read existing PayPal payment only. NEVER send a capture or payment request.
+        result=api("/v2/checkout/orders/"+order_id,token=token())
+        if result.get("status")!="COMPLETED":
+            flash("No completed payment found for this checkout. No charge or order was created.","error")
+        else:
+            record=reconcile(order_id,result)
+            callback=current_app.extensions.get("store_venmo_paid_callback")
+            if callback and record.get("new"):
+                try:
+                    callback(record)
+                except Exception:
+                    current_app.logger.error("Recovered order CRM sync requires review")
+            flash("Verified payment linked to order "+record["order_number"]+". No additional charge.","success")
+    except Exception as exc:
+        current_app.logger.error("Payment recovery failed: %s",type(exc).__name__)
+        flash("Unable to verify or restore this order. Check PayPal and contact support; do not charge again.","error")
+    return redirect("/admin/store/venmo-recovery")
