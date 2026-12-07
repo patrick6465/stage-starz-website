@@ -326,3 +326,52 @@ jobs:
               assert result.convert('RGBA').getpixel((16,16))[3]==128
           print('Large photo optimized, transparency preserved, request and size limits enforced.')
           PY
+
+      - name: Upgrade legacy order schema and recover an already captured payment
+        env:
+          DATABASE_URL: postgresql://testuser:testpassword@127.0.0.1:5432/stage_starz_test
+          SECRET_KEY: test-only-not-production
+          ADMIN_USERNAME: smoke-test
+          ADMIN_PASSWORD: smoke-test-only
+        run: |
+          python - <<'PY'
+          from seo_launch import app
+          from database import get_db,init_db
+          from store_venmo_live import schema
+          import store_venmo_checkout as checkout
+          from unittest.mock import patch
+          import json
+          db=get_db()
+          db.execute('ALTER TABLE orders DROP COLUMN shipping_fee')
+          db.commit()
+          db.close()
+          init_db()
+          db=get_db()
+          assert db.execute("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='orders' AND column_name='shipping_fee'").fetchone()
+          schema(db)
+          quote={"customer":{"name":"Recovery CI","email":"recovery@example.invalid","phone":"","notes":"","fulfillment_method":"Studio Pickup"},"items":[{"id":1,"name":"CI item","size":"M","color":"","requestedName":"","price":"12.00","nameFee":"0.00","fulfillmentFee":"2.00","quantity":1}],"totals":{"subtotal":"12.00","name_fees":"0.00","fulfillment_fees":"2.00","shipping_fee":"0.00","tax":"0.00","total":"14.00"}}
+          db.execute("INSERT INTO store_venmo_live_payments(checkout_id,paypal_order_id,capture_request_id,amount,quote_json,buyer_key) VALUES (?,?,?,?,?,?)",("CI-RECOVERY","CI-RECOVERY-ORDER","CI-RECOVERY-REQUEST","14.00",json.dumps(quote),"test"))
+          db.commit()
+          db.close()
+          result={"id":"CI-RECOVERY-ORDER","status":"COMPLETED","payment_source":{"venmo":{}},"purchase_units":[{"reference_id":"CI-RECOVERY","payments":{"captures":[{"id":"CI-RECOVERY-CAPTURE","status":"COMPLETED","amount":{"currency_code":"USD","value":"14.00"}}]}}]}
+          client=app.test_client()
+          assert client.get('/admin/store/venmo-recovery').status_code==403
+          with client.session_transaction() as s:
+              s['admin_logged_in']=True
+              s['admin_role']='owner'
+          assert client.get('/admin/store/venmo-recovery').status_code==200
+          with client.session_transaction() as s:
+              csrf=s['venmo_recovery_csrf']
+          with patch.object(checkout,'token',return_value='test'),patch.object(checkout,'api',return_value=result) as api:
+              for _ in range(2):
+                  assert client.post('/admin/store/venmo-recovery',data={'csrf':csrf,'paypal_order_id':'CI-RECOVERY-ORDER'}).status_code==302
+              assert api.call_count==2
+              assert all(call.args==('/v2/checkout/orders/CI-RECOVERY-ORDER',) and call.kwargs=={'token':'test'} for call in api.call_args_list)
+          db=get_db()
+          payment=db.execute("SELECT status,order_id FROM store_venmo_live_payments WHERE checkout_id='CI-RECOVERY'").fetchone()
+          assert payment['status']=='Paid' and payment['order_id']
+          assert db.execute("SELECT COUNT(*) AS n FROM orders WHERE customer_email='recovery@example.invalid'").fetchone()['n']==1
+          assert db.execute('SELECT COUNT(*) AS n FROM order_items WHERE order_id=?',(payment['order_id'],)).fetchone()['n']==1
+          db.close()
+          print('Legacy schema upgraded; captured order recovered once without issuing another charge.')
+          PY
