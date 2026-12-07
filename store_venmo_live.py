@@ -134,28 +134,8 @@ def record_verified_order(connection, paypal_order_id, result):
         raise PaymentError("Stored quote mismatch.")
     # Random suffix avoids the existing manual checkout's MAX(id)+1 collision.
     number = "SS-"+date.today().strftime("%Y%m%d")+"-V"+secrets.token_hex(5).upper()
-    sql = """INSERT INTO orders(order_number,customer_name,customer_email,customer_phone,
-        payment_method,fulfillment_method,notes,subtotal,name_fees,fulfillment_fees,shipping_fee,tax,total,status)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'New')"""
-    if connection.backend == "postgresql":
-        sql += " RETURNING id"
-    cursor = connection.execute(sql,(number,c["name"],c["email"],c["phone"],"Venmo Online",
-        c["fulfillment_method"],c["notes"],*[float(t[k]) for k in
-        ("subtotal","name_fees","fulfillment_fees","shipping_fee","tax","total")]))
-    order_id = cursor.fetchone()["id"] if connection.backend=="postgresql" else cursor.lastrowid
-    # Some deployed stores have an independent payment_status field used by packing slips.
-    if connection.backend=="postgresql":
-        has_payment_status=connection.execute("""SELECT 1 FROM information_schema.columns
-            WHERE table_schema=current_schema() AND table_name='orders' AND column_name='payment_status'""").fetchone()
-    else:
-        has_payment_status=any(r["name"]=="payment_status" for r in connection.execute("PRAGMA table_info(orders)").fetchall())
-    if has_payment_status:
-        connection.execute("UPDATE orders SET payment_status='Paid' WHERE id=?",(order_id,))
-    for i in quote["items"]:
-        connection.execute("""INSERT INTO order_items(order_id,product_id,product_name,size,color,
-            requested_name,item_price,name_fee,fulfillment_fee,quantity) VALUES (?,?,?,?,?,?,?,?,?,?)""",
-            (order_id,i["id"],i["name"],i["size"],i["color"],i["requestedName"],float(i["price"]),
-            float(i["nameFee"]),float(i["fulfillmentFee"]),i["quantity"]))
+    from store_order_writer import write_order
+    order_id = write_order(connection,number,c,t,quote["items"],"Venmo Online",paid=True)
     connection.execute("""UPDATE store_venmo_live_payments SET capture_id=?,order_id=?,status='Paid'
         WHERE checkout_id=?""",(capture_id,order_id,row["checkout_id"]))
     return {"order_id":order_id,"order_number":number,"capture_id":capture_id,"amount":row["amount"],
