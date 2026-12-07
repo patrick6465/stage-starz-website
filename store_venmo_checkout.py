@@ -235,6 +235,9 @@ def recover_payment():
                     current_app.logger.error("Recovered order CRM sync requires review")
             flash("Verified payment linked to order "+record["order_number"]+". No additional charge.","success")
     except Exception as exc:
-        current_app.logger.error("Payment recovery failed: %s",type(exc).__name__)
+        diag=getattr(exc,"diag",None)
+        current_app.logger.error("Payment recovery failed: %s table=%s column=%s constraint=%s",
+            type(exc).__name__,getattr(diag,"table_name",None),
+            getattr(diag,"column_name",None),getattr(diag,"constraint_name",None))
         flash("Unable to verify or restore this order. Check PayPal and contact support; do not charge again.","error")
     return redirect("/admin/store/venmo-recovery")
