@@ -3051,10 +3051,26 @@ def create_order():
         if not shipping_setting or shipping_setting["value"] != "1":
             connection.close()
             return jsonify({"error": "Orders are currently available for studio pickup only."}), 400
-    next_id = connection.execute("SELECT COALESCE(MAX(id),0)+1 AS next_id FROM orders").fetchone()["next_id"]
-    order_number = f"SS-{date.today().strftime('%Y%m%d')}-{int(next_id):04d}"
+    import hashlib
+    request_id=data.get("request_id","")
+    if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id):
+        connection.close()
+        return jsonify(error="Please refresh the store before submitting an order."),400
+    fingerprint=hashlib.sha256(json.dumps({"customer":customer,"items":items,"totals":totals},sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    order_number=f"SS-{date.today().strftime('%Y%m%d')}-S{secrets.token_hex(5).upper()}"
     from store_order_writer import write_order
     try:
+        connection.execute("""CREATE TABLE IF NOT EXISTS store_studio_order_requests (
+            request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, order_number TEXT NOT NULL)""")
+        cursor=connection.execute("""INSERT INTO store_studio_order_requests(request_id,fingerprint,order_number)
+            VALUES (?,?,?) ON CONFLICT(request_id) DO NOTHING""",(request_id,fingerprint,order_number))
+        if cursor.rowcount==0:
+            prior=connection.execute("SELECT fingerprint,order_number FROM store_studio_order_requests WHERE request_id=?",(request_id,)).fetchone()
+            connection.rollback()
+            connection.close()
+            if not prior or prior["fingerprint"]!=fingerprint:
+                return jsonify(error="This checkout reference was already used. Check your existing order before submitting again."),409
+            return jsonify(ok=True,order_number=prior["order_number"])
         order_id = write_order(connection,order_number,dict(customer,name=name,email=email,fulfillment_method=fulfillment),totals,items,payment)
     except Exception:
         connection.rollback()
