@@ -438,3 +438,51 @@ jobs:
               assert client.post('/api/orders',json=payload).get_json()==failed_crm.get_json()
           print('Legacy CRM, successful order confirmation, and idempotent retries verified.')
           PY
+
+      - name: Verify owner bulk cleanup protects paid orders and removes cancelled totals
+        env:
+          DATABASE_URL: postgresql://testuser:testpassword@127.0.0.1:5432/stage_starz_test
+          SECRET_KEY: test-only-not-production
+          ADMIN_USERNAME: smoke-test
+          ADMIN_PASSWORD: smoke-test-only
+        run: |
+          python - <<'PY'
+          from seo_launch import app
+          from database import get_db
+          from store_order_writer import write_order
+          from store_venmo_live import schema
+          email='cleanup-ci@example.invalid'
+          customer={'name':'Cleanup CI','email':email,'fulfillment_method':'Studio Pickup'}
+          totals={'subtotal':10,'total':10}
+          db=get_db()
+          schema(db)
+          ids=[write_order(db,'CI-CLEANUP-'+str(n),customer,totals,[],'Cash',paid=(n==2)) for n in range(3)]
+          other=write_order(db,'CI-CLEANUP-OTHER',dict(customer,email='other-cleanup-ci@example.invalid'),totals,[],'Cash')
+          db.commit()
+          db.close()
+          client=app.test_client()
+          assert client.get('/admin/orders/test-cleanup').status_code in (302,403)
+          with client.session_transaction() as s:
+              s['admin_logged_in']=True
+              s['admin_role']='owner'
+          page=client.get('/admin/orders/test-cleanup',query_string={'email':email})
+          assert page.status_code==200 and b'CI-CLEANUP-0' in page.data and b'CI-CLEANUP-OTHER' not in page.data
+          with client.session_transaction() as s: csrf=s['test_cleanup_csrf']
+          def cancel(selected):
+              return client.post('/admin/orders/test-cleanup',data={'email':email,'csrf':csrf,'confirm':'yes','order_id':[str(x) for x in selected]})
+          assert cancel([ids[0],ids[2]]).status_code==302
+          assert cancel([ids[0],other]).status_code==302
+          db=get_db()
+          assert db.execute('SELECT status FROM orders WHERE id=?',(ids[0],)).fetchone()['status']=='New'
+          db.close()
+          assert cancel(ids[:2]).status_code==302
+          db=get_db()
+          for id in ids[:2]:
+              assert db.execute('SELECT status FROM orders WHERE id=?',(id,)).fetchone()['status']=='Cancelled'
+          for id in [ids[2],other]:
+              assert db.execute('SELECT status FROM orders WHERE id=?',(id,)).fetchone()['status']=='New'
+          db.close()
+          assert b'CI-CLEANUP-0' not in client.get('/admin/orders').data
+          assert b'CI-CLEANUP-0' in client.get('/admin/orders?status=Cancelled').data
+          print('Selected unpaid orders cancelled; paid and unrelated orders preserved.')
+          PY
