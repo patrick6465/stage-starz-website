@@ -223,6 +223,9 @@ def init_db() -> None:
         """
     )
 
+    cursor.execute("""CREATE TABLE IF NOT EXISTS store_studio_order_requests (
+        request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, order_number TEXT NOT NULL)""")
+
     # Legacy production stores use unit_price, while newer reports read item_price.
     # Add the compatibility column only once and preserve existing item values.
     if connection.backend == "postgresql":

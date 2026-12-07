@@ -1110,65 +1110,55 @@ def sync_customer_from_email(email: str) -> None:
     normalized_email = email.strip().lower()
     if not normalized_email:
         return
-
     connection = get_db()
-    summary = connection.execute(
-        """
-        SELECT
-            MAX(customer_name) AS customer_name,
-            MAX(customer_email) AS customer_email,
-            MAX(customer_phone) AS customer_phone,
-            COUNT(*) AS order_count,
-            COALESCE(SUM(total), 0) AS lifetime_value,
-            MAX(created_at) AS last_order_at
-        FROM orders
-        WHERE status != 'Cancelled'
-          AND LOWER(TRIM(customer_email)) = ?
-        """,
-        (normalized_email,),
-    ).fetchone()
-
-    if summary and int(summary["order_count"] or 0) > 0:
-        connection.execute(
-            """
-            INSERT INTO customers (
-                name, email, phone, order_count,
-                lifetime_value, last_order_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(email) DO UPDATE SET
-                name=excluded.name,
-                phone=excluded.phone,
-                order_count=excluded.order_count,
-                lifetime_value=excluded.lifetime_value,
-                last_order_at=excluded.last_order_at,
-                updated_at=CURRENT_TIMESTAMP
-            """,
-            (
-                summary["customer_name"] or "Customer",
-                normalized_email,
-                summary["customer_phone"] or "",
-                int(summary["order_count"] or 0),
-                float(summary["lifetime_value"] or 0),
-                summary["last_order_at"],
-            ),
-        )
-        connection.commit()
-
-    customer = connection.execute(
-        "SELECT id, family_id FROM customers WHERE email = ?",
-        (normalized_email,),
-    ).fetchone()
-    connection.close()
-
+    try:
+        summary = connection.execute("""SELECT MAX(customer_name) AS customer_name,
+            MAX(customer_phone) AS customer_phone, COUNT(*) AS order_count,
+            COALESCE(SUM(total),0) AS lifetime_value, MIN(created_at) AS first_order_at,
+            MAX(created_at) AS last_order_at FROM orders
+            WHERE status!='Cancelled' AND LOWER(TRIM(customer_email))=?""",(normalized_email,)).fetchone()
+        if summary and int(summary["order_count"] or 0)>0:
+            if connection.backend=="postgresql":
+                columns={r["column_name"] for r in connection.execute("""SELECT column_name FROM information_schema.columns
+                    WHERE table_schema=current_schema() AND table_name='customers'""").fetchall()}
+            else:
+                columns={r["name"] for r in connection.execute("PRAGMA table_info(customers)").fetchall()}
+            count=int(summary["order_count"])
+            value=float(summary["lifetime_value"] or 0)
+            values=dict(name=summary["customer_name"] or "Customer",email=normalized_email,
+                phone=summary["customer_phone"] or "",order_count=count,lifetime_value=value,
+                last_order_at=summary["last_order_at"],updated_at=datetime.utcnow(),
+                customer_since=str(summary["first_order_at"])[:10],
+                last_order_date=str(summary["last_order_at"])[:10],
+                total_orders=count,lifetime_spending=value,created_at=datetime.utcnow(),
+                address1="",address2="",city="",state="",postal_code="",status="Active",notes="",tags="")
+            selected=[k for k in values if k in columns]
+            update=[k for k in selected if k in {"name","phone","order_count","lifetime_value","last_order_at","updated_at","last_order_date","total_orders","lifetime_spending"}]
+            connection.execute("INSERT INTO customers ("+",".join(selected)+") VALUES ("+",".join("?" for k in selected)+") ON CONFLICT(email) DO UPDATE SET "+",".join(k+"=excluded."+k for k in update),tuple(values[k] for k in selected))
+            connection.commit()
+        customer=connection.execute("SELECT id,family_id FROM customers WHERE email=?",(normalized_email,)).fetchone()
+    finally:
+        connection.close()
     if customer:
-        family_id = ensure_family_for_customer(int(customer["id"]))
+        family_id=ensure_family_for_customer(int(customer["id"]))
         if family_id:
             refresh_family_metrics(family_id)
 
 
+def safe_order_followup(email, action, number):
+    # The order is already committed. A secondary CRM or audit failure must
+    # never tell a customer that the order itself failed.
+    for operation in (lambda:sync_customer_from_email(email),lambda:log_activity(action,number)):
+        try:
+            operation()
+        except Exception as exc:
+            diag=getattr(exc,"diag",None)
+            app.logger.error("Order follow-up needs review: %s table=%s column=%s",type(exc).__name__,
+                getattr(diag,"table_name",None),getattr(diag,"column_name",None))
+
+
 def _sync_live_venmo_order(record):
-    sync_customer_from_email(record["email"])
-    log_activity("New paid Venmo order", record["order_number"])
+    safe_order_followup(record["email"],"New paid Venmo order",record["order_number"])
 
 
 app.extensions["store_venmo_paid_callback"] = _sync_live_venmo_order
@@ -3061,10 +3051,24 @@ def create_order():
         if not shipping_setting or shipping_setting["value"] != "1":
             connection.close()
             return jsonify({"error": "Orders are currently available for studio pickup only."}), 400
-    next_id = connection.execute("SELECT COALESCE(MAX(id),0)+1 AS next_id FROM orders").fetchone()["next_id"]
-    order_number = f"SS-{date.today().strftime('%Y%m%d')}-{int(next_id):04d}"
+    import hashlib, re
+    request_id=data.get("request_id","")
+    if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id):
+        connection.close()
+        return jsonify(error="Please refresh the store before submitting an order."),400
+    fingerprint=hashlib.sha256(json.dumps({"customer":customer,"items":items,"totals":totals},sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    order_number=f"SS-{date.today().strftime('%Y%m%d')}-S{secrets.token_hex(5).upper()}"
     from store_order_writer import write_order
     try:
+        cursor=connection.execute("""INSERT INTO store_studio_order_requests(request_id,fingerprint,order_number)
+            VALUES (?,?,?) ON CONFLICT(request_id) DO NOTHING""",(request_id,fingerprint,order_number))
+        if cursor.rowcount==0:
+            prior=connection.execute("SELECT fingerprint,order_number FROM store_studio_order_requests WHERE request_id=?",(request_id,)).fetchone()
+            connection.rollback()
+            connection.close()
+            if not prior or prior["fingerprint"]!=fingerprint:
+                return jsonify(error="This checkout reference was already used. Check your existing order before submitting again."),409
+            return jsonify(ok=True,order_number=prior["order_number"])
         order_id = write_order(connection,order_number,dict(customer,name=name,email=email,fulfillment_method=fulfillment),totals,items,payment)
     except Exception:
         connection.rollback()
@@ -3072,8 +3076,7 @@ def create_order():
         raise
     connection.commit()
     connection.close()
-    sync_customer_from_email(email)
-    log_activity("New store order", order_number)
+    safe_order_followup(email,"New store order",order_number)
     return jsonify({"ok": True, "order_number": order_number})
 
 
