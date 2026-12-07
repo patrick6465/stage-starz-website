@@ -195,6 +195,15 @@ def init_db() -> None:
         )
         """
     )
+    # Existing production databases may predate shipping_fee. CREATE TABLE
+    # IF NOT EXISTS alone does not upgrade their order schema.
+    if connection.backend == "postgresql":
+        cursor.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_fee DOUBLE PRECISION NOT NULL DEFAULT 0")
+    else:
+        order_columns = {row["name"] for row in cursor.execute("PRAGMA table_info(orders)").fetchall()}
+        if "shipping_fee" not in order_columns:
+            cursor.execute("ALTER TABLE orders ADD COLUMN shipping_fee REAL NOT NULL DEFAULT 0")
+
     cursor.execute(
         f"""
         CREATE TABLE IF NOT EXISTS order_items (
